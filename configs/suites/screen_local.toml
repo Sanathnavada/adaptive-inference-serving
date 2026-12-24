@@ -1,0 +1,20 @@
+# Local screening on the GTX 1650. Short windows and 3 repetitions: orientation, not a final result.
+name = "screen_local"
+config = "configs/local.toml"
+scenarios = ["configs/scenarios/smoke_critical_only.toml", "configs/scenarios/smoke_mixed.toml"]
+repetitions = 3
+seed_base = 7000
+cooldown_s = 4.0
+
+[[policies]]
+name = "uncontrolled"
+
+[[policies]]
+name = "fifo_serial"
+
+[[policies]]
+name = "static_gate"
+
+[[policies]]
+name = "paced"
+pace_rate_samples_per_s = 88.0

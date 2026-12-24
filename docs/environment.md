@@ -7,3 +7,10 @@ The project venv (`.venv`) does not install torch. It adds a `.pth` file that ex
 To recreate: `uv venv --python 3.12`, write that path into `.venv/lib/python3.12/site-packages/zz_borrowed_videduce.pth`,
 then `uv pip install -e .`. Run `gpulab doctor` to record exact versions, since the borrowed stack can change
 if the other project upgrades. A rented host installs the `gpu` extra from the cu130 index instead.
+
+## API stack (borrowed, installed versions)
+
+fastapi 0.141.1, starlette 1.6.0, pydantic 2.13.5, uvicorn 0.53.0, h11 0.16.0. These are older than the candidate
+versions named in the design (fastapi newer, pydantic 2.14.4, uvicorn 0.58.0). Nothing in the API depends on a
+newer release; the P7 host should record whichever versions it installs. `gpulab serve` runs one uvicorn worker on
+loopback (`asyncio` loop, `h11`), because the service process owns the GPUs.

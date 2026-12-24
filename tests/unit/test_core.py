@@ -5,7 +5,7 @@ from pathlib import Path
 
 from gpulab.clocks import FakeClock
 from gpulab.config import (ConfigError, RunConfig, ScenarioConfig, build, fingerprint, load_run_config, load_scenario,
-                           validate_scenario)
+                           validate_run_config, validate_scenario)
 from gpulab.runtime.models import ModelRegistry
 from gpulab.types import InputSpec
 
@@ -38,6 +38,23 @@ class ConfigTest(unittest.TestCase):
             build(RunConfig, {k: v for k, v in RUN_MIN.items() if k != "mode"})
         with self.assertRaisesRegex(ConfigError, r"config\.mode"):
             build(RunConfig, {**RUN_MIN, "mode": "warp"})
+
+    def test_contexts_and_serial_modes_require_one_slot_per_worker(self):
+        for mode in ("serial", "contexts"):
+            with self.assertRaisesRegex(ConfigError, rf"worker_slots must be 1 in {mode} mode"):
+                validate_run_config(build(RunConfig, {**RUN_MIN, "mode": mode, "worker_slots": 2}))
+        validate_run_config(build(RunConfig, {**RUN_MIN, "mode": "contexts"}))
+
+    def test_stream_priority_only_applies_to_streams_mode_and_must_not_be_positive(self):
+        sp = {"critical": -1, "background": 0}
+        with self.assertRaisesRegex(ConfigError, r"stream_priority only applies to mode"):
+            validate_run_config(build(RunConfig, {**RUN_MIN, "mode": "contexts", "stream_priority": sp}))
+        with self.assertRaisesRegex(ConfigError, r"must be <= 0"):
+            validate_run_config(build(RunConfig, {**RUN_MIN, "mode": "streams", "worker_slots": 2,
+                                                  "stream_priority": {"critical": 1}}))
+        cfg = build(RunConfig, {**RUN_MIN, "mode": "streams", "worker_slots": 2, "stream_priority": sp})
+        validate_run_config(cfg)
+        self.assertEqual(cfg.stream_priority.critical, -1)
 
     def test_bool_is_not_an_int(self):
         with self.assertRaises(ConfigError):

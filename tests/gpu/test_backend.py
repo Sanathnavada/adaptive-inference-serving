@@ -22,7 +22,7 @@ class BackendTest(unittest.TestCase):
     def setUpClass(cls):
         cls.reg = ModelRegistry.load(ROOT / "configs/models.toml")
         cls.be = TorchBackend(fixture_mode="host", output_mode="tensor")
-        cls.be.prepare(0, slot_count=2)
+        cls.be.prepare(0, (0, 1))
         cls.infos = {}
         for m in MODELS:
             spec = cls.reg.get_spec(m)

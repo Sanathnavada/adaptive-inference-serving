@@ -1,0 +1,16 @@
+name = "fake_smoke"
+config = "configs/fake.toml"
+scenarios = ["configs/scenarios/historical_15.toml"]
+repetitions = 2
+seed_base = 100
+cooldown_s = 0.0
+
+[[policies]]
+name = "uncontrolled"
+
+[[policies]]
+name = "static_gate"
+
+[[policies]]
+name = "paced"
+pace_rate_samples_per_s = 80.0

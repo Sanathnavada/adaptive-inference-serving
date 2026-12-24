@@ -17,7 +17,7 @@ requires_cuda = unittest.skipUnless(HAVE_CUDA, "CUDA not available: GPU tests sk
 TOL = {"fp32": dict(rtol=1e-4, atol=1e-5), "fp16": dict(rtol=1e-2, atol=1e-2)}
 
 
-def make_batch(registry, model_id, samples_per_request, seeds, batch_no, slot, dispatch_ns=0):
+def make_batch(registry, model_id, samples_per_request, seeds, batch_no, slot, dispatch_ns=0, traffic_class="critical"):
     """One batch of len(seeds) fixture requests with `samples_per_request` samples each."""
     from gpulab.types import Batch, InputSpec, Request, TrafficClass
 
@@ -25,7 +25,7 @@ def make_batch(registry, model_id, samples_per_request, seeds, batch_no, slot, d
     reqs, slices, off = [], [], 0
     for i, seed in enumerate(seeds):
         shape = (samples_per_request, *spec.supported_shapes[0])
-        reqs.append(Request("t", f"b{batch_no}-r{i}", spec.key, TrafficClass.CRITICAL,
+        reqs.append(Request("t", f"b{batch_no}-r{i}", spec.key, TrafficClass(traffic_class),
                             InputSpec("fixture", shape, spec.input_dtype, "img", seed), samples_per_request, 0, 0, None))
         slices.append((off, off + samples_per_request))
         off += samples_per_request

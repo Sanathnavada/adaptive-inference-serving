@@ -48,8 +48,13 @@ class DerivedRun:
 
 
 def load_events(path: str | Path) -> list[dict]:
-    with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+    """Read the journal and any rotated segments (`events.0001.jsonl`, ...) in order."""
+    path = Path(path)
+    out: list[dict] = []
+    for p in [path, *sorted(path.parent.glob(f"{path.stem}.[0-9][0-9][0-9][0-9]{path.suffix}"))]:
+        with open(p, encoding="utf-8") as f:
+            out.extend(json.loads(line) for line in f if line.strip())
+    return out
 
 
 def derive_run(events: list[dict]) -> DerivedRun:

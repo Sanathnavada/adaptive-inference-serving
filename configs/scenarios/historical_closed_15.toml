@@ -1,0 +1,23 @@
+# Historical protect shape on the serving runtime: MobileNet critical (Poisson 15/s, 16 samples, 50 ms) over a
+# closed-loop ResNet-50 background (one request in flight, next offered when it completes).
+name = "historical_closed_15"
+duration_s = 20.0
+warmup_s = 3.0
+drain_timeout_s = 5.0
+repetitions = 3
+seed_base = 15000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 50.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 1
+request_samples = 8

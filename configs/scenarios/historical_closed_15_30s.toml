@@ -1,0 +1,22 @@
+# The archived experiment's window: 30 s, no warmup exclusion, so a run is directly comparable to its report.
+name = "historical_closed_15_30s"
+duration_s = 30.0
+warmup_s = 0.0
+drain_timeout_s = 5.0
+repetitions = 3
+seed_base = 15000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 50.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 1
+request_samples = 8

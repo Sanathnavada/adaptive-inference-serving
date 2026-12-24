@@ -18,6 +18,7 @@ _NOW = time.monotonic_ns
 
 @dataclass
 class WorkerHandle:
+    worker_id: int  # unique per process; several workers can share one physical device (contexts mode)
     spec: WorkerProcessSpec
     process: object
     conn: object
@@ -30,6 +31,7 @@ class WorkerHandle:
     last_loop_ns: int | None = None
     dropped_stale: int = 0
     malformed: int = 0
+    wakeup: object | None = None  # called from the reader thread after each event is queued
     _next_cmd: int = 1
     _threads: list = field(default_factory=list)
     _eof: threading.Event = field(default_factory=threading.Event)
@@ -72,19 +74,20 @@ class Supervisor:
     def __init__(self, mailbox_capacity: int = 16, inbox_capacity: int = 10_000) -> None:
         self._ctx = mp.get_context("spawn")  # never fork: a forked child would inherit CUDA state
         self._mailbox, self._inbox_cap = mailbox_capacity, inbox_capacity
-        self.workers: dict[int, WorkerHandle] = {}
+        self.workers: dict[int, WorkerHandle] = {}  # worker_id -> handle
 
     def start(self, spec: WorkerProcessSpec) -> WorkerHandle:
+        worker_id = len(self.workers)
         parent, child = self._ctx.Pipe(duplex=True)
-        proc = self._ctx.Process(target=worker_main, args=(spec, child), name=f"gpulab-worker-{spec.visible_index}")
+        proc = self._ctx.Process(target=worker_main, args=(spec, child), name=f"gpulab-worker-{worker_id}")
         proc.start()
         child.close()  # parent keeps only its end, so EOF is seen if the worker dies
-        h = WorkerHandle(spec, proc, parent, BoundedOutbox(self._mailbox), queue.Queue(self._inbox_cap))
+        h = WorkerHandle(worker_id, spec, proc, parent, BoundedOutbox(self._mailbox), queue.Queue(self._inbox_cap))
         for target, name in ((self._reader, "reader"), (self._sender, "sender")):
-            t = threading.Thread(target=target, args=(h,), daemon=True, name=f"{name}-{spec.visible_index}")
+            t = threading.Thread(target=target, args=(h,), daemon=True, name=f"{name}-{worker_id}")
             t.start()
             h._threads.append(t)
-        self.workers[spec.visible_index] = h
+        self.workers[worker_id] = h
         return h
 
     def wait_ready(self, h: WorkerHandle, timeout_s: float = 180) -> list[dict]:
@@ -113,6 +116,8 @@ class Supervisor:
                 h.dropped_stale += 1
             else:
                 h.inbox.put(msg)  # blocks (backpressure on the pipe) only if the controller stops draining
+                if h.wakeup is not None:
+                    h.wakeup()
 
     def _sender(self, h: WorkerHandle) -> None:
         while True:

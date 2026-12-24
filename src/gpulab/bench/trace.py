@@ -46,6 +46,8 @@ def generate_trace(scenario: ScenarioConfig, seed: int) -> tuple[Arrival, ...]:
     changes the others. Merge order is (offset, stream, ordinal); request ids follow that order."""
     raw: list[tuple[int, int, int, object]] = []
     for i, t in enumerate(scenario.traffic):
+        if t.closed_loop:
+            continue  # offered live on completions, not scheduled; the stream index is kept so other streams do not shift
         rng = random.Random(f"{seed}:{i}")
         end = scenario.duration_s if t.phase_end_s is None else t.phase_end_s
         for k, off in enumerate(_stream_offsets(t.distribution, t.rate_per_s, t.phase_start_s, end, rng)):

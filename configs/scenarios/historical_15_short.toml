@@ -1,0 +1,22 @@
+# Historical shape (MobileNet b16 critical, 15 req/s, 50 ms) shortened for local reproduction runs.
+name = "historical_15_short"
+duration_s = 20.0
+warmup_s = 3.0
+drain_timeout_s = 5.0
+repetitions = 3
+seed_base = 15000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 50.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+distribution = "poisson"
+rate_per_s = 12.0
+request_samples = 8

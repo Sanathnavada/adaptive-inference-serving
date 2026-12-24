@@ -1,0 +1,15 @@
+# Critical stream of the historical shape with no background: the serving-path floor for the 15 req/s load.
+name = "historical_critical_only"
+duration_s = 20.0
+warmup_s = 3.0
+drain_timeout_s = 5.0
+repetitions = 3
+seed_base = 15000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 50.0

@@ -1,0 +1,70 @@
+{
+  "config": {
+    "bg_depth": 2,
+    "deadline_ms": 50.0,
+    "duration_s": 8.0,
+    "priority_range": [
+      0,
+      -3
+    ],
+    "rate": 15.0,
+    "reps": 1
+  },
+  "environment": {
+    "capability": "7.5",
+    "cuda": "13.0",
+    "device": "NVIDIA GeForce GTX 1650",
+    "gpu_state_at_start": "345 MHz, 12.54 W, 65.20",
+    "python": "3.12.3",
+    "sm_count": 14,
+    "torch": "2.14.1+cu130",
+    "total_mem_mib": 4095
+  },
+  "experiment": "priority",
+  "results": {
+    "bg_only": [
+      {
+        "background_samples_per_s": 177.0,
+        "critical_n": 0,
+        "miss_rate": null,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "rep": 0
+      }
+    ],
+    "crit_only": [
+      {
+        "background_samples_per_s": 0.0,
+        "critical_n": 119,
+        "miss_rate": 0.07563025210084033,
+        "p50_ms": 18.38044962278218,
+        "p95_ms": 54.84160148262163,
+        "p99_ms": 93.96121627651155,
+        "rep": 0
+      }
+    ],
+    "equal": [
+      {
+        "background_samples_per_s": 133.0,
+        "critical_n": 119,
+        "miss_rate": 1.0,
+        "p50_ms": 114.6336404417525,
+        "p95_ms": 149.15347827627556,
+        "p99_ms": 157.2787055192748,
+        "rep": 0
+      }
+    ],
+    "priority": [
+      {
+        "background_samples_per_s": 129.0,
+        "critical_n": 119,
+        "miss_rate": 1.0,
+        "p50_ms": 118.57318335751188,
+        "p95_ms": 157.56525010510813,
+        "p99_ms": 163.04910886537982,
+        "rep": 0
+      }
+    ]
+  }
+}

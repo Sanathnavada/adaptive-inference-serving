@@ -36,6 +36,14 @@ class FakeServingTest(unittest.TestCase):
         c = self.run_one("c", seed=2)
         self.assertNotEqual(a["classes"]["all"]["offered"], c["classes"]["all"]["offered"])
 
+    def test_contexts_mode_simulation_validates_and_is_reproducible(self):
+        cfg = dataclasses.replace(self.cfg, mode="contexts", worker_slots=1)
+        a, b = self.run_one("a", cfg=cfg), self.run_one("b", cfg=cfg)
+        self.assertEqual(validate_run(self.tmp / "a"), [])
+        self.assertEqual(a, b)
+        s = a["classes"]["all"]
+        self.assertEqual(s["offered"], sum(s[k] for k in ("rejected", "expired", "canceled", "failed", "succeeded", "unfinished")))
+
     def test_every_offer_is_accounted(self):
         s = self.run_one("a")["classes"]["all"]
         self.assertEqual(s["offered"], sum(s[k] for k in ("rejected", "expired", "canceled", "failed", "succeeded", "unfinished")))
@@ -96,7 +104,7 @@ class FakeServingTest(unittest.TestCase):
         self.assertEqual(main(["report", str(self.tmp / "a"), "--real-only"]), 2)
 
     def test_routing_respects_residency(self):
-        enc = TrafficConfig("encoder6", "background", "periodic", 40.0, 4)  # only device 0 hosts the encoder
+        enc = TrafficConfig("encoder6", "background", "periodic", 5.0, 4)  # only device 0 hosts the encoder
         res = TrafficConfig("resnet50", "background", "periodic", 40.0, 4)  # both devices host resnet
         sc = dataclasses.replace(self.sc, traffic=[enc, res], duration_s=5.0, warmup_s=0.0)
         self.run_one("a", sc=sc)

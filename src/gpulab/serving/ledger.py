@@ -34,8 +34,10 @@ class LedgerEntry:
 @dataclass(slots=True)
 class Ledger:
     sink: EventSink | None = None
+    retain_terminal: bool = True  # False in serve mode: finished rows are dropped once their result is delivered
     _entries: dict[str, LedgerEntry] = field(default_factory=dict)
     _outstanding: int = 0  # admitted and not yet terminal
+    _counts: dict[RequestState, int] = field(default_factory=lambda: {s: 0 for s in S})  # cumulative, survives release
 
     # ---- queries ----
     def get(self, request_id: str) -> LedgerEntry:
@@ -49,15 +51,26 @@ class Ledger:
         return self._outstanding
 
     def counts(self) -> dict[str, int]:
-        out = {s.value: 0 for s in S}
-        for e in self._entries.values():
-            out[e.state.value] += 1
-        return out
+        return {s.value: n for s, n in self._counts.items()}
+
+    @property
+    def retained(self) -> int:
+        return len(self._entries)
+
+    def release(self, request_id: str) -> None:
+        """Drop a finished row (serve mode). Counts stay; an id may then be offered again."""
+        if self.retain_terminal:
+            return
+        e = self._entries.get(request_id)
+        if e is not None and e.state in TERMINAL_STATES:
+            del self._entries[request_id]
 
     # ---- transitions ----
     def _move(self, e: LedgerEntry, to: RequestState, now: int) -> None:
         if to not in TRANSITIONS.get(e.state, frozenset()):
             raise LedgerError(f"{e.request.request_id}: illegal {e.state} -> {to}")
+        self._counts[e.state] -= 1
+        self._counts[to] += 1
         e.state = to
         if to in TERMINAL_STATES:
             e.terminal_ns = now
@@ -70,6 +83,7 @@ class Ledger:
         if req.request_id in self._entries:
             raise LedgerError(f"duplicate request id {req.request_id}")
         self._entries[req.request_id] = LedgerEntry(req)
+        self._counts[S.OFFERED] += 1
         self._emit("offered", now, [req.request_id], data={
             "model_id": req.model.model_id, "traffic_class": req.traffic_class.value, "samples": req.samples,
             "intended_ns": req.intended_ns, "deadline_ns": req.deadline_ns,

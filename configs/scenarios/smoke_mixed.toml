@@ -1,0 +1,22 @@
+# Short local screening scenario: MobileNet critical (pre-batched requests of 16) over ResNet background.
+name = "smoke_mixed"
+duration_s = 12.0
+warmup_s = 2.0
+drain_timeout_s = 8.0
+repetitions = 1
+seed_base = 7000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 50.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+distribution = "poisson"
+rate_per_s = 12.0
+request_samples = 8

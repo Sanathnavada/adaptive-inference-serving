@@ -1,0 +1,17 @@
+# Streams mode with the critical class on a high-priority stream (stream_priority, ADR 003). -3 is the highest
+# priority the local GPU reports; the worker refuses a value outside the device's range.
+schema_version = 1
+execution_kind = "real_cuda"
+mode = "streams"
+fixture_mode = "resident"
+model_registry = "configs/models.toml"
+worker_slots = 2
+max_outstanding = 512
+
+[stream_priority]
+critical = -3
+background = 0
+
+[[devices]]
+visible_index = 0
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]

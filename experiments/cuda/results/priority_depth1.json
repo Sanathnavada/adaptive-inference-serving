@@ -1,0 +1,142 @@
+{
+  "config": {
+    "bg_depth": 1,
+    "deadline_ms": 50.0,
+    "duration_s": 10.0,
+    "priority_range": [
+      0,
+      -3
+    ],
+    "rate": 15.0,
+    "reps": 3
+  },
+  "environment": {
+    "capability": "7.5",
+    "cuda": "13.0",
+    "device": "NVIDIA GeForce GTX 1650",
+    "gpu_state_at_start": "330 MHz, 3.83 W, 66.80",
+    "python": "3.12.3",
+    "sm_count": 14,
+    "torch": "2.14.1+cu130",
+    "total_mem_mib": 4095
+  },
+  "experiment": "priority",
+  "results": {
+    "bg_only": [
+      {
+        "background_samples_per_s": 172.0,
+        "critical_n": 0,
+        "miss_rate": null,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "rep": 0
+      },
+      {
+        "background_samples_per_s": 172.0,
+        "critical_n": 0,
+        "miss_rate": null,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "rep": 1
+      },
+      {
+        "background_samples_per_s": 174.4,
+        "critical_n": 0,
+        "miss_rate": null,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "rep": 2
+      }
+    ],
+    "crit_only": [
+      {
+        "background_samples_per_s": 0.0,
+        "critical_n": 136,
+        "miss_rate": 0.07352941176470588,
+        "p50_ms": 19.890566705726087,
+        "p95_ms": 64.67965750925941,
+        "p99_ms": 109.15274590661284,
+        "rep": 0
+      },
+      {
+        "background_samples_per_s": 0.0,
+        "critical_n": 152,
+        "miss_rate": 0.02631578947368421,
+        "p50_ms": 20.172284483123804,
+        "p95_ms": 39.18414761938038,
+        "p99_ms": 95.59142254875042,
+        "rep": 1
+      },
+      {
+        "background_samples_per_s": 0.0,
+        "critical_n": 88,
+        "miss_rate": 1.0,
+        "p50_ms": 12711.680897049519,
+        "p95_ms": 14934.591327619273,
+        "p99_ms": 15109.578836418223,
+        "rep": 2
+      }
+    ],
+    "equal": [
+      {
+        "background_samples_per_s": 136.8,
+        "critical_n": 136,
+        "miss_rate": 0.6764705882352942,
+        "p50_ms": 54.79079064025427,
+        "p95_ms": 87.4379252345534,
+        "p99_ms": 94.55771122156875,
+        "rep": 0
+      },
+      {
+        "background_samples_per_s": 128.0,
+        "critical_n": 152,
+        "miss_rate": 0.6578947368421053,
+        "p50_ms": 58.04794403957203,
+        "p95_ms": 95.19735586218303,
+        "p99_ms": 121.00381755226408,
+        "rep": 1
+      },
+      {
+        "background_samples_per_s": 126.4,
+        "critical_n": 145,
+        "miss_rate": 0.6413793103448275,
+        "p50_ms": 56.731809501798125,
+        "p95_ms": 98.86231676500756,
+        "p99_ms": 116.50222316166037,
+        "rep": 2
+      }
+    ],
+    "priority": [
+      {
+        "background_samples_per_s": 133.6,
+        "critical_n": 136,
+        "miss_rate": 0.6911764705882353,
+        "p50_ms": 56.90288670666632,
+        "p95_ms": 110.74561890563928,
+        "p99_ms": 119.1050162196916,
+        "rep": 0
+      },
+      {
+        "background_samples_per_s": 127.2,
+        "critical_n": 152,
+        "miss_rate": 0.6710526315789473,
+        "p50_ms": 56.72052276349859,
+        "p95_ms": 103.13011622201884,
+        "p99_ms": 123.69690000559785,
+        "rep": 1
+      },
+      {
+        "background_samples_per_s": 1.6,
+        "critical_n": 69,
+        "miss_rate": 1.0,
+        "p50_ms": 10734.961700931308,
+        "p95_ms": 12327.980292375287,
+        "p99_ms": 12657.319208246918,
+        "rep": 2
+      }
+    ]
+  }
+}

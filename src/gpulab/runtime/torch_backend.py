@@ -15,7 +15,7 @@ import torchvision
 
 from gpulab.runtime.backend import MemorySnapshot, ResidencyInfo
 from gpulab.runtime.memory import ModelFootprint
-from gpulab.runtime.fixtures import FixtureProvider
+from gpulab.runtime.fixtures import FixtureProvider, hash_seed
 from gpulab.runtime.models import ModelSpec
 from gpulab.types import Batch, Completion, ModelKey, Result
 
@@ -57,9 +57,18 @@ class _SlotBuffers:
 
 @dataclass(slots=True)
 class _Slot:
-    stream: torch.cuda.Stream
+    stream: torch.cuda.Stream  # default stream of the slot, used for warm-up and calibration
+    class_streams: dict[str, torch.cuda.Stream] = field(default_factory=dict)  # traffic class -> prioritized stream
     buffers: dict[tuple[str, int], _SlotBuffers] = field(default_factory=dict)  # (model_id, samples)
     busy: bool = False
+
+    def stream_for(self, traffic_class: str) -> torch.cuda.Stream:
+        """A slot runs one batch at a time and its previous batch is observed complete before reuse, so switching
+        streams between batches cannot race on the slot's persistent buffers."""
+        return self.class_streams.get(traffic_class, self.stream)
+
+    def distinct_streams(self) -> list[torch.cuda.Stream]:
+        return list({id(s): s for s in (self.stream, *self.class_streams.values())}.values())
 
 
 @dataclass(slots=True)
@@ -86,13 +95,15 @@ class TorchBackend:
         self.device: torch.device | None = None
         self.generation = 1
         self.device_uuid = ""
-        self._slots: list[_Slot] = []
+        self.stream_priorities: dict[str, int] = {}
+        self._slots: dict[int, _Slot] = {}  # keyed by the device-level slot id named in batches
         self._models: dict[str, tuple[ModelSpec, nn.Module]] = {}
         self._active: dict[int, LaunchHandle] = {}
         self.pinned_ok = True
 
     # ---- lifecycle ----
-    def prepare(self, device_index: int, slot_count: int, generation: int = 1) -> None:
+    def prepare(self, device_index: int, slot_ids: tuple[int, ...], generation: int = 1,
+                stream_priorities: dict[str, int] | None = None) -> None:
         torch.cuda.init()
         self.device = torch.device("cuda", device_index)
         torch.cuda.set_device(self.device)
@@ -102,7 +113,18 @@ class TorchBackend:
         torch.backends.cuda.matmul.allow_tf32 = False
         self.generation = generation
         self.device_uuid = str(torch.cuda.get_device_properties(device_index).uuid)
-        self._slots = [_Slot(torch.cuda.Stream(device=self.device)) for _ in range(slot_count)]
+        least, greatest = torch.cuda.Stream.priority_range()  # (0, -N): lower numbers run first
+        priorities = {c: p for c, p in (stream_priorities or {}).items() if p != 0}
+        for cls, p in priorities.items():
+            if not greatest <= p <= least:
+                raise RuntimeError(f"stream priority {p} for class {cls!r} is outside this device's range "
+                                   f"[{greatest}, {least}]")
+        self.stream_priorities = dict(stream_priorities or {})  # applied values, reported to the controller
+        self._slots = {}
+        for sid in slot_ids:
+            slot = _Slot(torch.cuda.Stream(device=self.device))
+            slot.class_streams = {c: torch.cuda.Stream(device=self.device, priority=p) for c, p in priorities.items()}
+            self._slots[sid] = slot
         try:
             torch.empty(1024, dtype=torch.uint8).pin_memory()
         except Exception:  # noqa: BLE001 - labelled, not assumed: overlap of copies is then unknown
@@ -124,11 +146,14 @@ class TorchBackend:
         spec, module = self._models[model_key.model_id]
         dtype = DTYPES[spec.precision]
         shape = tuple(spec.supported_shapes[0])
-        for slot in self._slots:
+        for slot in self._slots.values():
             for n in sample_counts:
                 with torch.cuda.stream(slot.stream):
                     # Buffers are ordinary tensors (allocated outside inference mode) so they can be refilled in place.
                     x = torch.zeros((n, *shape), dtype=dtype, device=self.device)
+                    if self.fixture_mode == "resident":  # compute-only mode: one fixed deterministic input per size
+                        g = torch.Generator().manual_seed(hash_seed(f"resident:{spec.id}", n))
+                        x.copy_(torch.randn((n, *shape), generator=g).to(dtype))
                     with torch.inference_mode():
                         for _ in range(2):
                             y = module(x)
@@ -138,6 +163,10 @@ class TorchBackend:
                     slot.buffers[(spec.id, n)] = _SlotBuffers(host_in, x, host_out)
                 slot.stream.synchronize()  # waits for this stream only
                 del y
+                for extra in slot.distinct_streams()[1:]:  # same library setup on each prioritized stream
+                    with torch.cuda.stream(extra), torch.inference_mode():
+                        module(slot.buffers[(spec.id, n)].dev_in)
+                    extra.synchronize()
 
     def measure_footprint(self, model_key: ModelKey, sample_counts: list[int]) -> ModelFootprint:
         """Peak extra allocation of one executing batch over the resident weights. Needs a quiescent device:
@@ -145,7 +174,7 @@ class TorchBackend:
         if self._active:
             raise RuntimeError("measure_footprint requires an idle backend")
         spec, module = self._models[model_key.model_id]
-        slot = self._slots[0]
+        slot = next(iter(self._slots.values()))
         base = torch.cuda.memory_allocated(self.device)
         peak = 0
         for n in sample_counts:
@@ -166,7 +195,7 @@ class TorchBackend:
         if any(h.model_id == model_key.model_id for h in self._active.values()):
             raise RuntimeError(f"cannot unload {model_key.model_id}: a batch is in flight")
         self._models.pop(model_key.model_id, None)
-        for slot in self._slots:
+        for slot in self._slots.values():
             for k in [k for k in slot.buffers if k[0] == model_key.model_id]:
                 del slot.buffers[k]
         gc.collect()  # no empty_cache(): releasing the allocator cache is a separate, explicit decision
@@ -186,6 +215,7 @@ class TorchBackend:
         if batch.slot.slot_id != slot_id:
             raise RuntimeError("slot_id disagrees with batch.slot")
         slot = self._slots[slot_id]
+        stream = slot.stream_for(batch.requests[0].traffic_class.value)
         if slot.busy:
             raise RuntimeError(f"slot {slot_id} is busy")
         mid = batch.model.model_id
@@ -203,16 +233,16 @@ class TorchBackend:
         has_h2d = bufs.host_in is not None
         if has_h2d:
             ev["h2d0"], ev["h2d1"] = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-        with torch.cuda.device(self.device), torch.cuda.stream(slot.stream), torch.inference_mode():
+        with torch.cuda.device(self.device), torch.cuda.stream(stream), torch.inference_mode():
             if has_h2d:
-                ev["h2d0"].record(slot.stream)
+                ev["h2d0"].record(stream)
                 bufs.dev_in.copy_(bufs.host_in, non_blocking=self.pinned_ok)
-                ev["h2d1"].record(slot.stream)
-            ev["fwd0"].record(slot.stream)
+                ev["h2d1"].record(stream)
+            ev["fwd0"].record(stream)
             y = module(bufs.dev_in)
-            ev["fwd1"].record(slot.stream)
+            ev["fwd1"].record(stream)
             bufs.host_out.copy_(y, non_blocking=self.pinned_ok)
-            ev["done"].record(slot.stream)
+            ev["done"].record(stream)
         launch_end = _NOW()
         slot.busy = True
         handle = LaunchHandle(batch, slot_id, mid, ev, bufs.dev_in, y, bufs.host_out, received, launch_start,
@@ -240,6 +270,23 @@ class TorchBackend:
             handle.launch_end_ns, observed, _NOW(), cuda_forward_ms=ev["fwd0"].elapsed_time(ev["fwd1"]),
             cuda_h2d_ms=ev["h2d0"].elapsed_time(ev["h2d1"]) if handle.has_h2d else None,
             cuda_d2h_ms=None)  # the d2h copy is not separately bracketed: it follows forward on the same stream
+
+    def burn(self, seconds: float) -> int:
+        """Keep the GPU busy so clocks and power state are up before measurement starts. No outputs are produced
+        and nothing is recorded as a request. Quiescent use only."""
+        if self._active:
+            raise RuntimeError("burn requires an idle backend")
+        spec, module = next(iter(self._models.values()))
+        slot = next(iter(self._slots.values()))
+        bufs = max((b for k, b in slot.buffers.items() if k[0] == spec.id), key=lambda b: b.dev_in.shape[0])
+        end, n = time.monotonic() + seconds, 0
+        while time.monotonic() < end:
+            with torch.cuda.stream(slot.stream), torch.inference_mode():
+                for _ in range(4):
+                    module(bufs.dev_in)
+            slot.stream.synchronize()
+            n += 4
+        return n
 
     # ---- introspection ----
     def memory_snapshot(self) -> MemorySnapshot:

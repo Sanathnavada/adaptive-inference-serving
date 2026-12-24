@@ -29,6 +29,8 @@ def validate_run(run_dir: str | Path) -> list[str]:
     if run.run_id != manifest["run_id"]:
         problems.append("events run_id differs from manifest run_id")
     offered = set(run.rows)
+    closed = {i for i in offered if i.startswith("cl-")}  # offered by closed-loop streams, not in the workload file
+    offered -= closed
     planned = {a.request_id for a in trace}
     if offered != planned:
         problems.append(f"offered ids differ from workload: missing {sorted(planned - offered)[:5]}, "
@@ -43,6 +45,9 @@ def validate_run(run_dir: str | Path) -> list[str]:
         want = None if a.deadline_ms is None else row.intended_ns + round(a.deadline_ms * 1e6)
         if row.deadline_ns != want:
             problems.append(f"{a.request_id}: deadline_ns does not match intended + deadline_ms")
+    for rid in closed:
+        if run.rows[rid].deadline_ns is not None:
+            problems.append(f"{rid}: closed-loop requests carry no deadline")
     if run.cutoff_ns is None:
         problems.append("no cutoff event")
     w = manifest["window"]
@@ -52,6 +57,8 @@ def validate_run(run_dir: str | Path) -> list[str]:
         written = json.loads((d / "summary.json").read_text())
     except (OSError, ValueError):
         written = None
+    if written is not None and written.pop("quality", None) != manifest.get("quality"):
+        problems.append("summary.json quality block differs from the manifest")  # quality comes from the live runner
     if written is None or canonical_json(written) != canonical_json(summary):
         problems.append("summary.json does not match the summary recomputed from events.jsonl")
     return problems

@@ -120,6 +120,8 @@ class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8000
     response_timeout_ms: int = 30000
+    journal_segment_mib: int = 64  # serve mode rotates the journal at this size
+    journal_max_segments: int = 0  # 0 keeps every segment; a positive cap deletes the oldest and records it
 
 
 @dataclasses.dataclass(frozen=True)
@@ -138,6 +140,14 @@ class BatchClassConfig:
 class BatchingConfig:
     critical: BatchClassConfig = BatchClassConfig(max_samples=4, wait_ms=2.0)
     background: BatchClassConfig = BatchClassConfig(max_samples=8, wait_ms=5.0)
+
+
+@dataclasses.dataclass(frozen=True)
+class StreamPriorityConfig:
+    """CUDA stream priority per traffic class (streams mode only). Lower numbers are higher priority; 0 is the default.
+    The allowed range is a property of the device and is checked by the worker at startup."""
+    critical: int = 0
+    background: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -173,6 +183,7 @@ class RunConfig:
     expiry_policy: Literal["serve_late", "drop_expired"] = "serve_late"
     server: ServerConfig = ServerConfig()
     batching: BatchingConfig = BatchingConfig()
+    stream_priority: StreamPriorityConfig = StreamPriorityConfig()
     adaptive: AdaptiveConfig = AdaptiveConfig()
 
 
@@ -184,8 +195,16 @@ def validate_run_config(cfg: RunConfig) -> None:
     idx = [d.visible_index for d in cfg.devices]
     if len(set(idx)) != len(idx):
         raise ConfigError(f"config.devices: duplicate visible_index in {idx}")
-    if cfg.mode == "serial" and cfg.worker_slots != 1:
-        raise ConfigError("config.worker_slots must be 1 in serial mode")
+    if cfg.mode in {"serial", "contexts"} and cfg.worker_slots != 1:
+        raise ConfigError(f"config.worker_slots must be 1 in {cfg.mode} mode (one credit per worker process in "
+                          "contexts mode, one in flight per device in serial mode)")
+    if cfg.stream_priority != StreamPriorityConfig() and cfg.mode != "streams":
+        raise ConfigError("config.stream_priority only applies to mode = \"streams\" (one process, several streams); "
+                          f"mode is {cfg.mode!r}")
+    if cfg.stream_priority.critical > 0 or cfg.stream_priority.background > 0:
+        raise ConfigError("config.stream_priority values must be <= 0 (0 is default priority, more negative is higher)")
+    if cfg.server.host not in {"127.0.0.1", "localhost", "::1"}:
+        raise ConfigError("config.server.host must be loopback: the service has no authentication or TLS")
     if cfg.worker_slots < 1:
         raise ConfigError("config.worker_slots must be >= 1")
     if not 0 <= cfg.memory_reserve_fraction < 1:
@@ -208,14 +227,15 @@ def load_run_config(path: str | Path) -> RunConfig:
 class TrafficConfig:
     model_id: str
     traffic_class: Literal["critical", "background"]
-    distribution: Literal["poisson", "periodic"]
-    rate_per_s: float
+    distribution: Literal["poisson", "periodic"] = "poisson"
+    rate_per_s: float = 0.0  # unused by closed-loop streams
     request_samples: int = 1
     deadline_ms: float | None = None
     phase_start_s: float = 0.0
     phase_end_s: float | None = None
     fixture_seed: int = 0
-    closed_loop: bool = False
+    closed_loop: bool = False  # background only: keep `in_flight` requests outstanding, offer the next on completion
+    in_flight: int = 1
 
 
 @dataclasses.dataclass(frozen=True)
@@ -239,8 +259,9 @@ def validate_scenario(sc: ScenarioConfig) -> None:
     for i, t in enumerate(sc.traffic):
         where = f"scenario.traffic[{i}]"
         if t.closed_loop:
-            raise ConfigError(f"{where}: closed_loop streams are not supported yet")
-        if t.rate_per_s <= 0:
+            if t.traffic_class != "background" or t.deadline_ms is not None or t.in_flight < 1:
+                raise ConfigError(f"{where}: closed_loop is for background streams without a deadline, in_flight >= 1")
+        elif t.rate_per_s <= 0:
             raise ConfigError(f"{where}: rate_per_s must be > 0")
         if t.request_samples < 1:
             raise ConfigError(f"{where}: request_samples must be >= 1")
@@ -257,3 +278,34 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
     sc = load_toml(ScenarioConfig, path)
     validate_scenario(sc)
     return sc
+
+
+# ---- suite configuration (configs/suites/*.toml) ----
+
+
+@dataclasses.dataclass(frozen=True)
+class PolicyEntry:
+    name: Literal["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced"]
+    pace_rate_samples_per_s: float | None = None
+    pace_burst_samples: int = 8
+
+
+@dataclasses.dataclass(frozen=True)
+class SuiteConfig:
+    name: str
+    config: str
+    scenarios: list[str]
+    policies: list[PolicyEntry]
+    repetitions: int = 3
+    seed_base: int = 0
+    cooldown_s: float = 3.0
+
+
+def load_suite(path: str | Path) -> SuiteConfig:
+    suite = load_toml(SuiteConfig, path)
+    if not suite.scenarios or not suite.policies or suite.repetitions < 1:
+        raise ConfigError("suite: needs scenarios, policies and repetitions >= 1")
+    for p in suite.policies:
+        if p.name == "paced" and not p.pace_rate_samples_per_s:
+            raise ConfigError("suite: the paced policy needs pace_rate_samples_per_s")
+    return suite

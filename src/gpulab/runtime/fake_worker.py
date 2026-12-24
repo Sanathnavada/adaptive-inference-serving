@@ -4,7 +4,9 @@ as performance."""
 
 from dataclasses import dataclass, field
 
-from gpulab.types import Batch, Completion, Result, SlotKey
+from gpulab.runtime.backend import MemorySnapshot, ResidencyInfo
+from gpulab.runtime.models import ModelSpec
+from gpulab.types import Batch, Completion, ModelKey, Result, SlotKey
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,15 @@ class FakeWorker:
                           gpu_done_observed_ns=now_ns, result_ready_ns=now_ns)
 
 
+def _fake_result(r) -> Result:
+    """A tiny deterministic output so the API path can be tested end to end without a GPU."""
+    import hashlib
+    import struct
+
+    raw = struct.pack(f"<{4 * r.samples}f", *([float(r.samples)] * (4 * r.samples)))
+    return Result(r.request_id, "succeeded", "float32", (r.samples, 4), raw, hashlib.sha256(raw).hexdigest())
+
+
 class FakeBackend:
     """Real-time fake behind the ExecutionBackend interface, so worker processes and IPC can be tested on a
     CPU-only machine with the exact protocol the CUDA worker uses. Completion is wall-clock based."""
@@ -81,19 +92,19 @@ class FakeBackend:
         self._slots: dict[int, tuple[Batch, int, int]] = {}  # slot -> (batch, done_ns, received_ns)
         self._loaded: set[str] = set()
 
-    def prepare(self, device_index: int, slot_count: int, generation: int = 1) -> None:
-        self.device_uuid, self.generation, self._n = f"fake-gpu-{device_index}", generation, slot_count
+    def prepare(self, device_index: int, slot_ids: tuple[int, ...], generation: int = 1,
+                stream_priorities: dict[str, int] | None = None) -> None:
+        self.device_uuid, self.generation, self.slot_ids = f"fake-gpu-{device_index}", generation, slot_ids
+        self.stream_priorities = dict(stream_priorities or {})
 
-    def load(self, model_spec):
-        from gpulab.runtime.backend import ResidencyInfo
-
+    def load(self, model_spec: ModelSpec) -> ResidencyInfo:
         self._loaded.add(model_spec.id)
         return ResidencyInfo(model_spec.key, "fake", 0, 0)
 
-    def warm(self, model_key, sample_counts) -> None:
+    def warm(self, model_key: ModelKey, sample_counts: list[int]) -> None:
         pass
 
-    def submit(self, batch: Batch, slot_id: int):
+    def submit(self, batch: Batch, slot_id: int) -> int:
         received = self._now()
         if slot_id in self._slots:
             raise RuntimeError(f"slot {slot_id} is busy")
@@ -107,7 +118,7 @@ class FakeBackend:
         self._slots[slot_id] = (batch, received + service, received)
         return slot_id
 
-    def poll(self, handle):
+    def poll(self, handle: int) -> Completion | None:
         batch, done_ns, received = self._slots[handle]
         now = self._now()
         if now < done_ns:
@@ -115,16 +126,14 @@ class FakeBackend:
         del self._slots[handle]
         results = tuple(
             Result(r.request_id, "failed", error_code="fake_failure") if r.request_id in self.spec.fail_request_ids
-            else Result(r.request_id, "succeeded", digest="fake")
+            else _fake_result(r)
             for r in batch.requests)
         return Completion(batch.batch_id, batch.slot, results, received, received, received, now, now)
 
-    def unload(self, model_key) -> None:
+    def unload(self, model_key: ModelKey) -> None:
         self._loaded.discard(model_key.model_id)
 
-    def memory_snapshot(self):
-        from gpulab.runtime.backend import MemorySnapshot
-
+    def memory_snapshot(self) -> MemorySnapshot:
         return MemorySnapshot(0, 0, 1 << 32, 1 << 32, 0, 0)
 
     def close(self) -> None:

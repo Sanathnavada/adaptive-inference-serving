@@ -1,13 +1,14 @@
-"""Worker process entry point. One process per physical GPU owns its CUDA context, model instances and
-slots, and executes only what the controller reserved. It makes no scheduling decisions."""
+"""Worker process entry point. A worker process owns one CUDA context, its model instances and its slots, and
+executes only what the controller reserved. It makes no scheduling decisions. Streams and serial modes run one
+worker per physical GPU; contexts mode runs one worker per model per GPU, each with a single slot."""
 
 import threading
 import time
 from dataclasses import dataclass, field
 
 from gpulab.runtime.models import ModelSpec
-from gpulab.runtime.transport import (ACK, COMPLETE, ERROR, EXECUTE, HEARTBEAT, LAUNCH, LOAD, PING, READY, STOP,
-                                      STOPPED, UNLOAD, COMMANDS, envelope, validate_envelope)
+from gpulab.runtime.transport import (ACK, BURN, COMPLETE, ERROR, EXECUTE, HEARTBEAT, LAUNCH, LOAD, PING, READY,
+                                      STOP, STOPPED, UNLOAD, COMMANDS, envelope, validate_envelope)
 
 _NOW = time.monotonic_ns
 
@@ -17,7 +18,7 @@ class WorkerProcessSpec:
     visible_index: int
     models: list[ModelSpec]
     warm_sizes: dict[str, list[int]]
-    slots: int
+    slot_ids: tuple[int, ...]  # device-level slot ids this worker serves; batches name their slot by this id
     generation: int = 1
     backend: str = "torch"  # torch | fake
     heartbeat_ms: int = 2000
@@ -30,6 +31,7 @@ class WorkerProcessSpec:
     busy_poll_s: float = 0.0005
     fake_spec: object | None = None
     expected_uuid: str | None = None
+    stream_priorities: dict[str, int] = field(default_factory=dict)  # traffic class -> CUDA stream priority
 
 
 def _make_backend(spec: WorkerProcessSpec):
@@ -69,7 +71,7 @@ def worker_main(spec: WorkerProcessSpec, conn) -> None:
     backend = None
     try:
         backend = _make_backend(spec)
-        backend.prepare(spec.visible_index, spec.slots, gen)
+        backend.prepare(spec.visible_index, spec.slot_ids, gen, spec.stream_priorities)
         infos = {}
         for m in spec.models:
             infos[m.id] = backend.load(m)
@@ -84,14 +86,17 @@ def worker_main(spec: WorkerProcessSpec, conn) -> None:
             from gpulab.runtime.memory import check_residency
 
             fps = [backend.measure_footprint(m.key, spec.warm_sizes.get(m.id, [1])) for m in spec.models]
+            # Everything on the device that this process does not hold counts as context, which includes the
+            # CUDA contexts and cached memory of worker processes that started before it (contexts mode).
             context = max(snap.device_total_bytes - snap.device_free_bytes - snap.reserved_bytes, 0)
-            plan = check_residency(fps, spec.slots, snap.device_total_bytes, context, spec.reserve_fraction,
+            plan = check_residency(fps, len(spec.slot_ids), snap.device_total_bytes, context, spec.reserve_fraction,
                                    spec.reserve_min_bytes)
             if not plan.ok:
                 out.send(envelope(ERROR, gen, code="memory_infeasible", message=plan.reason, fatal=True))
                 return
             snap = backend.memory_snapshot()
         out.send(envelope(READY, gen, device_uuid=uuid, pinned_ok=getattr(backend, "pinned_ok", None),
+                          stream_priorities=getattr(backend, "stream_priorities", {}),
                           residency={k: v.weight_hash for k, v in infos.items()}, memory=snap))
         threading.Thread(target=heartbeat, daemon=True, name="heartbeat").start()
 
@@ -122,6 +127,13 @@ def worker_main(spec: WorkerProcessSpec, conn) -> None:
                     active[sid] = (bid, handle)
                     out.send(envelope(ACK, gen, cid, bid, slot_id=sid))
                     out.send(envelope(LAUNCH, gen, cid, bid, slot_id=sid, t_ns=_NOW()))
+                elif kind == BURN:  # raise GPU clocks before a measured window; refused while work is in flight
+                    if active:
+                        out.send(envelope(ERROR, gen, cid, bid, code="burn_while_busy", message="batches in flight"))
+                    else:
+                        burn = getattr(backend, "burn", None)
+                        done = burn(p["seconds"]) if burn else 0
+                        out.send(envelope(ACK, gen, cid, burned_iterations=done))
                 elif kind == PING:
                     out.send(envelope(HEARTBEAT, gen, cid, active=len(active), loop_ns=_NOW(), t_ns=_NOW()))
                 elif kind in (LOAD, UNLOAD):

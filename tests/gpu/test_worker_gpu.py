@@ -28,7 +28,7 @@ class GpuWorkerTest(unittest.TestCase):
         sup = Supervisor()
         self.addCleanup(sup.stop_all, 20)
         spec = WorkerProcessSpec(0, [REG.get_spec("resnet50"), REG.get_spec("mobilenet_v3_large")],
-                                 {"resnet50": [2], "mobilenet_v3_large": [2]}, slots=2, backend="torch",
+                                 {"resnet50": [2], "mobilenet_v3_large": [2]}, slot_ids=(0, 1), backend="torch",
                                  expected_uuid=smi, heartbeat_ms=200)
         h = sup.start(spec)
         sup.wait_ready(h, 180)
@@ -52,7 +52,7 @@ class GpuWorkerTest(unittest.TestCase):
     def test_expected_uuid_mismatch_fails_startup(self):
         sup = Supervisor()
         self.addCleanup(sup.stop_all, 10)
-        spec = WorkerProcessSpec(0, [REG.get_spec("mobilenet_v3_large")], {"mobilenet_v3_large": [1]}, slots=1,
+        spec = WorkerProcessSpec(0, [REG.get_spec("mobilenet_v3_large")], {"mobilenet_v3_large": [1]}, slot_ids=(0,),
                                  backend="torch", expected_uuid="GPU-00000000-0000-0000-0000-000000000000")
         h = sup.start(spec)
         with self.assertRaisesRegex(RuntimeError, "device_mismatch"):
@@ -61,7 +61,7 @@ class GpuWorkerTest(unittest.TestCase):
     def test_infeasible_memory_plan_refuses_to_start(self):
         sup = Supervisor()
         self.addCleanup(sup.stop_all, 10)
-        spec = WorkerProcessSpec(0, [REG.get_spec("resnet50")], {"resnet50": [8]}, slots=2, backend="torch",
+        spec = WorkerProcessSpec(0, [REG.get_spec("resnet50")], {"resnet50": [8]}, slot_ids=(0, 1), backend="torch",
                                  reserve_fraction=0.99)  # leaves no room: the check must fail before READY
         h = sup.start(spec)
         with self.assertRaisesRegex(RuntimeError, "memory_infeasible"):

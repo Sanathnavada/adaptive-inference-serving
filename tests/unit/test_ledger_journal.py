@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import tempfile
 import unittest
@@ -153,3 +154,77 @@ class JournalTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetentionTest(unittest.TestCase):
+    def test_serve_mode_releases_finished_rows_but_keeps_counts_and_allows_id_reuse(self):
+        from gpulab.serving.ledger import Ledger
+
+        L = Ledger(retain_terminal=False)
+        slot = SlotKey("gpu", 1, 0)
+        for i in range(3):
+            L.offer(dataclasses.replace(req(0), request_id="same-id"), i)
+            L.admit("same-id", i)
+            L.dispatch(["same-id"], f"b{i}", slot, i)
+            L.complete(Result("same-id", "succeeded"), i)
+            L.release("same-id")
+        self.assertEqual(L.retained, 0)
+        self.assertEqual(L.counts()["succeeded"], 3)
+        self.assertEqual(L.counts()["offered"], 0)
+
+    def test_release_keeps_unfinished_rows(self):
+        from gpulab.serving.ledger import Ledger
+
+        L = Ledger(retain_terminal=False)
+        L.offer(dataclasses.replace(req(0), request_id="a"), 0)
+        L.admit("a", 0)
+        L.release("a")
+        self.assertEqual(L.retained, 1)
+
+    def test_counts_match_row_states_when_everything_is_retained(self):
+        from gpulab.serving.ledger import Ledger
+
+        L = Ledger()
+        for i in range(4):
+            L.offer(req(i), 0)
+        L.reject("r0", "queue_full", 0)
+        L.admit("r1", 0)
+        L.admit("r2", 0)
+        L.cancel("r2", 1)
+        c = L.counts()
+        self.assertEqual((c["offered"], c["rejected"], c["queued"], c["canceled"]), (1, 1, 1, 1))
+        self.assertEqual(sum(c.values()), 4)
+
+
+class JournalRotationTest(unittest.TestCase):
+    def test_rotation_keeps_seq_contiguous_across_segments_and_load_reads_all(self):
+        import tempfile
+        from pathlib import Path
+
+        from gpulab.observe.derive import load_events
+        from gpulab.observe.journal import Journal
+
+        d = Path(tempfile.mkdtemp())
+        j = Journal(d / "events.jsonl", "r", segment_bytes=2000)
+        for i in range(60):
+            j.append("offered", i, [f"x{i}"], data={"pad": "p" * 40})
+        j.close()
+        self.assertGreater(len(j.segment_paths), 2)
+        events = load_events(d / "events.jsonl")
+        self.assertEqual([e["seq"] for e in events], list(range(60)))
+        self.assertEqual(j.dropped_segments, 0)
+
+    def test_segment_cap_deletes_oldest_and_counts_it(self):
+        import tempfile
+        from pathlib import Path
+
+        from gpulab.observe.journal import Journal
+
+        d = Path(tempfile.mkdtemp())
+        j = Journal(d / "events.jsonl", "r", segment_bytes=1000, max_segments=2)
+        for i in range(80):
+            j.append("offered", i, [f"x{i}"], data={"pad": "p" * 40})
+        j.close()
+        self.assertEqual(len(j.segment_paths), 2)
+        self.assertGreater(j.dropped_segments, 0)
+        self.assertEqual(sorted(p.name for p in d.glob("events*.jsonl")), sorted(p.name for p in j.segment_paths))

@@ -23,7 +23,7 @@ def batch(bid, model="resnet50", n=1, gen=1, slot=0, uuid="fake-gpu-0"):
 
 def spec(**over):
     base = dict(visible_index=0, models=[REG.get_spec("resnet50"), REG.get_spec("mobilenet_v3_large")],
-                warm_sizes={"resnet50": [1], "mobilenet_v3_large": [1]}, slots=2, backend="fake", heartbeat_ms=50)
+                warm_sizes={"resnet50": [1], "mobilenet_v3_large": [1]}, slot_ids=(0, 1), backend="fake", heartbeat_ms=50)
     return WorkerProcessSpec(**{**base, **over})
 
 
