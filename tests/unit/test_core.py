@@ -1,0 +1,92 @@
+import dataclasses
+import tempfile
+import unittest
+from pathlib import Path
+
+from gpulab.clocks import FakeClock
+from gpulab.config import (ConfigError, RunConfig, ScenarioConfig, build, fingerprint, load_run_config, load_scenario,
+                           validate_scenario)
+from gpulab.runtime.models import ModelRegistry
+from gpulab.types import InputSpec
+
+ROOT = Path(__file__).resolve().parents[2]
+RUN_MIN = {"schema_version": 1, "execution_kind": "cpu_fake", "mode": "serial", "model_registry": "m.toml",
+           "devices": [{"visible_index": 0, "models": ["a"]}], "worker_slots": 1}
+
+
+class ClockTest(unittest.TestCase):
+    def test_fake_clock_only_moves_forward(self):
+        c = FakeClock(5)
+        c.advance_to(9)
+        self.assertEqual(c.now_ns(), 9)
+        with self.assertRaises(ValueError):
+            c.advance_to(8)
+
+
+class ConfigTest(unittest.TestCase):
+    def test_repo_configs_load(self):
+        for name in ("local", "fake"):
+            load_run_config(ROOT / "configs" / f"{name}.toml")
+        load_scenario(ROOT / "configs/scenarios/historical_15.toml")
+
+    def test_unknown_key_and_bad_type_name_their_location(self):
+        with self.assertRaisesRegex(ConfigError, r"config: unknown keys \['bogus'\]"):
+            build(RunConfig, {**RUN_MIN, "bogus": 1})
+        with self.assertRaisesRegex(ConfigError, r"config\.worker_slots: expected an integer"):
+            build(RunConfig, {**RUN_MIN, "worker_slots": "2"})
+        with self.assertRaisesRegex(ConfigError, r"missing required key 'mode'"):
+            build(RunConfig, {k: v for k, v in RUN_MIN.items() if k != "mode"})
+        with self.assertRaisesRegex(ConfigError, r"config\.mode"):
+            build(RunConfig, {**RUN_MIN, "mode": "warp"})
+
+    def test_bool_is_not_an_int(self):
+        with self.assertRaises(ConfigError):
+            build(RunConfig, {**RUN_MIN, "worker_slots": True})
+
+    def test_fingerprint_is_stable_and_sensitive(self):
+        a = build(RunConfig, RUN_MIN)
+        self.assertEqual(fingerprint(a), fingerprint(build(RunConfig, dict(reversed(list(RUN_MIN.items()))))))
+        self.assertNotEqual(fingerprint(a), fingerprint(dataclasses.replace(a, max_outstanding=1)))
+
+    def test_scenario_rules(self):
+        base = load_scenario(ROOT / "configs/scenarios/historical_15.toml")
+        bad_closed = dataclasses.replace(base, traffic=[dataclasses.replace(base.traffic[0], closed_loop=True)])
+        no_deadline = dataclasses.replace(base, traffic=[dataclasses.replace(base.traffic[0], deadline_ms=None)])
+        bad_window = dataclasses.replace(base, warmup_s=base.duration_s)
+        for sc in (bad_closed, no_deadline, bad_window):
+            with self.assertRaises(ConfigError):
+                validate_scenario(sc)
+
+
+class RegistryTest(unittest.TestCase):
+    def setUp(self):
+        self.reg = ModelRegistry.load(ROOT / "configs/models.toml")
+        self.spec = self.reg.get_spec("resnet50")
+
+    def fixture(self, samples, shape=None, dtype="float32"):
+        return InputSpec("fixture", shape or (samples, 3, 224, 224), dtype, "image_224", 1)
+
+    def test_valid_fixture_passes(self):
+        self.reg.validate_input(self.spec, self.fixture(4), 4, 1 << 24)
+
+    def test_rejections(self):
+        cases = [(self.fixture(4), 3), (self.fixture(3), 3), (self.fixture(4, (4, 3, 100, 100)), 4),
+                 (self.fixture(4, dtype="float16"), 4), (self.fixture(16, (16, 3, 224, 224)), 16)]
+        for inp, n in cases:
+            with self.subTest(shape=inp.shape, n=n), self.assertRaises(ValueError):
+                self.reg.validate_input(self.spec, inp, n, 1 << 30)
+
+    def test_byte_limit_and_tensor_length(self):
+        with self.assertRaises(ValueError):
+            self.reg.validate_input(self.spec, self.fixture(8), 8, 1000)
+        t = InputSpec("tensor", (1, 3, 224, 224), "float32", data=b"\0" * 10)
+        with self.assertRaises(ValueError):
+            self.reg.validate_input(self.spec, t, 1, 1 << 30)
+
+    def test_unknown_model(self):
+        with self.assertRaises(KeyError):
+            self.reg.get_spec("nope")
+
+
+if __name__ == "__main__":
+    unittest.main()

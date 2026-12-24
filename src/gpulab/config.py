@@ -1,0 +1,259 @@
+"""Strict TOML configuration. Unknown keys, wrong types and missing required keys are errors with a path."""
+
+import dataclasses
+import hashlib
+import json
+import tomllib
+import types
+import typing
+from pathlib import Path
+from typing import Any, Literal
+
+from gpulab.errors import ConfigError
+
+
+def _coerce(tp: Any, value: Any, where: str) -> Any:
+    origin = typing.get_origin(tp)
+    if dataclasses.is_dataclass(tp):
+        return build(tp, value, where)
+    if origin is typing.Union or origin is types.UnionType:
+        args = typing.get_args(tp)
+        if value is None and type(None) in args:
+            return None
+        errors = []
+        for arg in args:
+            if arg is type(None):
+                continue
+            try:
+                return _coerce(arg, value, where)
+            except ConfigError as exc:
+                errors.append(str(exc))
+        raise ConfigError(f"{where}: no variant matched ({'; '.join(errors)})")
+    if origin is Literal:
+        if value not in typing.get_args(tp):
+            raise ConfigError(f"{where}: {value!r} not in {typing.get_args(tp)}")
+        return value
+    if origin is list:
+        if not isinstance(value, list):
+            raise ConfigError(f"{where}: expected a list")
+        (item,) = typing.get_args(tp)
+        return [_coerce(item, v, f"{where}[{i}]") for i, v in enumerate(value)]
+    if origin is tuple:
+        if not isinstance(value, list):
+            raise ConfigError(f"{where}: expected a list")
+        (item, _ellipsis) = typing.get_args(tp)
+        return tuple(_coerce(item, v, f"{where}[{i}]") for i, v in enumerate(value))
+    if tp is bool:
+        if not isinstance(value, bool):
+            raise ConfigError(f"{where}: expected a bool")
+        return value
+    if tp is int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ConfigError(f"{where}: expected an integer")
+        return value
+    if tp is float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ConfigError(f"{where}: expected a number")
+        return float(value)
+    if tp is str:
+        if not isinstance(value, str):
+            raise ConfigError(f"{where}: expected a string")
+        return value
+    raise ConfigError(f"{where}: unsupported config type {tp!r}")
+
+
+def build[T](cls: type[T], data: Any, where: str = "config") -> T:
+    """Construct dataclass `cls` from a mapping, rejecting unknown keys and bad types."""
+    if not isinstance(data, dict):
+        raise ConfigError(f"{where}: expected a table")
+    fields = {f.name: f for f in dataclasses.fields(cls)}
+    unknown = sorted(set(data) - set(fields))
+    if unknown:
+        raise ConfigError(f"{where}: unknown keys {unknown}")
+    hints = typing.get_type_hints(cls)
+    kwargs = {}
+    for name, f in fields.items():
+        if name in data:
+            kwargs[name] = _coerce(hints[name], data[name], f"{where}.{name}")
+        elif f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
+            raise ConfigError(f"{where}: missing required key '{name}'")
+    return cls(**kwargs)
+
+
+def load_toml[T](cls: type[T], path: str | Path) -> T:
+    path = Path(path)
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
+    return build(cls, data, str(path))
+
+
+def to_plain(obj: Any) -> Any:
+    """Dataclass tree to JSON-ready dicts/lists."""
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return {f.name: to_plain(getattr(obj, f.name)) for f in dataclasses.fields(obj)}
+    if isinstance(obj, (list, tuple)):
+        return [to_plain(v) for v in obj]
+    if isinstance(obj, (set, frozenset)):
+        return sorted(to_plain(v) for v in obj)
+    if isinstance(obj, dict):
+        return {str(k): to_plain(v) for k, v in obj.items()}
+    return obj
+
+
+def canonical_json(obj: Any) -> str:
+    return json.dumps(to_plain(obj), sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def fingerprint(obj: Any) -> str:
+    """SHA-256 of the canonical JSON form. Stable across key order and processes."""
+    return hashlib.sha256(canonical_json(obj).encode()).hexdigest()
+
+
+# ---- run configuration (configs/local.toml) ----
+
+
+@dataclasses.dataclass(frozen=True)
+class ServerConfig:
+    host: str = "127.0.0.1"
+    port: int = 8000
+    response_timeout_ms: int = 30000
+
+
+@dataclasses.dataclass(frozen=True)
+class DeviceConfig:
+    visible_index: int
+    models: list[str]
+
+
+@dataclasses.dataclass(frozen=True)
+class BatchClassConfig:
+    max_samples: int
+    wait_ms: float
+
+
+@dataclasses.dataclass(frozen=True)
+class BatchingConfig:
+    critical: BatchClassConfig = BatchClassConfig(max_samples=4, wait_ms=2.0)
+    background: BatchClassConfig = BatchClassConfig(max_samples=8, wait_ms=5.0)
+
+
+@dataclasses.dataclass(frozen=True)
+class AdaptiveConfig:
+    target_on_time: float = 0.95
+    interval_ms: int = 500
+    window_ms: int = 5000
+    min_deadline_observations: int = 30
+    enter_high_ticks: int = 2
+    exit_low_ticks: int = 4
+    cooldown_ms: int = 2000
+    background_credits_max: int = 1
+
+
+@dataclasses.dataclass(frozen=True)
+class RunConfig:
+    schema_version: int
+    execution_kind: Literal["real_cuda", "cpu_fake", "simulation"]
+    mode: Literal["serial", "streams", "contexts"]
+    model_registry: str
+    devices: list[DeviceConfig]
+    worker_slots: int = 2
+    same_instance_overlap: bool = False
+    fixture_mode: Literal["host", "resident"] = "host"
+    memory_reserve_fraction: float = 0.15
+    memory_reserve_min_bytes: int = 268435456
+    worker_heartbeat_ms: int = 2000
+    worker_timeout_ms: int = 10000
+    max_outstanding: int = 512
+    max_queue_per_key: int = 256
+    max_request_bytes: int = 16777216
+    queue_max_residence_ms: int = 30000
+    expiry_policy: Literal["serve_late", "drop_expired"] = "serve_late"
+    server: ServerConfig = ServerConfig()
+    batching: BatchingConfig = BatchingConfig()
+    adaptive: AdaptiveConfig = AdaptiveConfig()
+
+
+def validate_run_config(cfg: RunConfig) -> None:
+    if cfg.schema_version != 1:
+        raise ConfigError(f"unsupported schema_version {cfg.schema_version}")
+    if not cfg.devices:
+        raise ConfigError("config.devices: at least one device is required")
+    idx = [d.visible_index for d in cfg.devices]
+    if len(set(idx)) != len(idx):
+        raise ConfigError(f"config.devices: duplicate visible_index in {idx}")
+    if cfg.mode == "serial" and cfg.worker_slots != 1:
+        raise ConfigError("config.worker_slots must be 1 in serial mode")
+    if cfg.worker_slots < 1:
+        raise ConfigError("config.worker_slots must be >= 1")
+    if not 0 <= cfg.memory_reserve_fraction < 1:
+        raise ConfigError("config.memory_reserve_fraction must be in [0, 1)")
+    for name in ("max_outstanding", "max_queue_per_key", "max_request_bytes", "queue_max_residence_ms"):
+        if getattr(cfg, name) < 1:
+            raise ConfigError(f"config.{name} must be >= 1")
+
+
+def load_run_config(path: str | Path) -> RunConfig:
+    cfg = load_toml(RunConfig, path)
+    validate_run_config(cfg)
+    return cfg
+
+
+# ---- scenario configuration (configs/scenarios/*.toml) ----
+
+
+@dataclasses.dataclass(frozen=True)
+class TrafficConfig:
+    model_id: str
+    traffic_class: Literal["critical", "background"]
+    distribution: Literal["poisson", "periodic"]
+    rate_per_s: float
+    request_samples: int = 1
+    deadline_ms: float | None = None
+    phase_start_s: float = 0.0
+    phase_end_s: float | None = None
+    fixture_seed: int = 0
+    closed_loop: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class ScenarioConfig:
+    name: str
+    duration_s: float
+    traffic: list[TrafficConfig]
+    drain_timeout_s: float = 30.0
+    warmup_s: float = 0.0
+    repetitions: int = 1
+    seed_base: int = 0
+
+
+def validate_scenario(sc: ScenarioConfig) -> None:
+    if sc.duration_s <= 0 or sc.warmup_s < 0 or sc.warmup_s >= sc.duration_s:
+        raise ConfigError("scenario: need 0 <= warmup_s < duration_s")
+    if sc.drain_timeout_s < 0 or sc.repetitions < 1:
+        raise ConfigError("scenario: drain_timeout_s >= 0 and repetitions >= 1 required")
+    if not sc.traffic:
+        raise ConfigError("scenario: at least one [[traffic]] stream is required")
+    for i, t in enumerate(sc.traffic):
+        where = f"scenario.traffic[{i}]"
+        if t.closed_loop:
+            raise ConfigError(f"{where}: closed_loop streams are not supported yet")
+        if t.rate_per_s <= 0:
+            raise ConfigError(f"{where}: rate_per_s must be > 0")
+        if t.request_samples < 1:
+            raise ConfigError(f"{where}: request_samples must be >= 1")
+        end = sc.duration_s if t.phase_end_s is None else t.phase_end_s
+        if not 0 <= t.phase_start_s < end <= sc.duration_s:
+            raise ConfigError(f"{where}: need 0 <= phase_start_s < phase_end_s <= duration_s")
+        if t.traffic_class == "critical" and t.deadline_ms is None:
+            raise ConfigError(f"{where}: critical traffic needs deadline_ms")
+        if t.deadline_ms is not None and t.deadline_ms <= 0:
+            raise ConfigError(f"{where}: deadline_ms must be > 0")
+
+
+def load_scenario(path: str | Path) -> ScenarioConfig:
+    sc = load_toml(ScenarioConfig, path)
+    validate_scenario(sc)
+    return sc

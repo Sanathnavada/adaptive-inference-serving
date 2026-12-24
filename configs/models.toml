@@ -1,0 +1,40 @@
+# Explicit, versioned model registry. Random seeded weights: performance experiments only, no accuracy claim.
+
+[[model]]
+id = "resnet50"
+factory_id = "torchvision.resnet50"
+precision = "fp32"
+weights_kind = "random_seeded"
+seed = 0
+revision = "v1"
+input_dtype = "float32"
+supported_shapes = [[3, 224, 224]]
+allowed_batches = [1, 2, 4, 8]
+max_samples_per_request = 8
+output_kind = "logits"
+
+[[model]]
+id = "mobilenet_v3_large"
+factory_id = "torchvision.mobilenet_v3_large"
+precision = "fp32"
+weights_kind = "random_seeded"
+seed = 0
+revision = "v1"
+input_dtype = "float32"
+supported_shapes = [[3, 224, 224]]
+allowed_batches = [1, 2, 4, 8, 16]
+max_samples_per_request = 16
+output_kind = "logits"
+
+[[model]]
+id = "encoder6"
+factory_id = "torch.transformer_encoder_6x512"
+precision = "fp16"
+weights_kind = "random_seeded"
+seed = 0
+revision = "v1"
+input_dtype = "float16"
+supported_shapes = [[128, 512]]
+allowed_batches = [1, 2, 4, 8]
+max_samples_per_request = 8
+output_kind = "sequence_hidden"

@@ -1,0 +1,10 @@
+schema_version = 1
+execution_kind = "real_cuda"
+mode = "streams"
+model_registry = "configs/models.toml"
+worker_slots = 2
+max_outstanding = 512
+
+[[devices]]
+visible_index = 0
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]

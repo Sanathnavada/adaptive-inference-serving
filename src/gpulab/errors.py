@@ -1,0 +1,21 @@
+"""Exception types shared across the package. CPU-importable (no torch)."""
+
+
+class GpuLabError(Exception):
+    """Base class."""
+
+
+class ConfigError(GpuLabError):
+    """Invalid configuration, with the location of the offending key."""
+
+
+class LedgerError(GpuLabError):
+    """Illegal request lifecycle transition or duplicate ID."""
+
+
+class JournalError(GpuLabError):
+    """Event journal overflow or I/O failure. The run is invalid when this is raised."""
+
+
+class ValidationError(GpuLabError):
+    """A run directory failed consistency validation."""

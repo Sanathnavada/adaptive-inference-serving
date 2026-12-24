@@ -1,0 +1,22 @@
+# Historical shape: MobileNet critical at 15 req/s, 50 ms target, request = 16 samples (pre-batched).
+name = "historical_15"
+duration_s = 30.0
+warmup_s = 5.0
+drain_timeout_s = 10.0
+repetitions = 3
+seed_base = 15000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 50.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+distribution = "poisson"
+rate_per_s = 12.0
+request_samples = 8
