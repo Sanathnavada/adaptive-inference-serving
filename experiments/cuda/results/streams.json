@@ -1,0 +1,103 @@
+{
+  "config": {
+    "reps": 15,
+    "warmup": 5
+  },
+  "environment": {
+    "capability": "7.5",
+    "cuda": "13.0",
+    "device": "NVIDIA GeForce GTX 1650",
+    "gpu_state_at_start": "1740 MHz, 37.49 W, 69.70",
+    "python": "3.12.3",
+    "sm_count": 14,
+    "torch": "2.14.1+cu130",
+    "total_mem_mib": 4095
+  },
+  "experiment": "streams",
+  "results": {
+    "resnet50_plus_mobilenet": {
+      "A_alone": {
+        "max_ms": 45.74450500149396,
+        "median_ms": 45.31937200044922,
+        "min_ms": 44.93179800010694,
+        "n": 15
+      },
+      "B_alone": {
+        "max_ms": 13.411828000243986,
+        "median_ms": 9.936589000062668,
+        "min_ms": 9.629555999708828,
+        "n": 15
+      },
+      "concurrent": {
+        "max_ms": 55.68051100090088,
+        "median_ms": 54.718669000067166,
+        "min_ms": 54.34449699896504,
+        "n": 15
+      },
+      "ideal_overlap_speedup_bound": 1.2192569879380537,
+      "serial": {
+        "max_ms": 54.84410499957448,
+        "median_ms": 54.53862300055334,
+        "min_ms": 54.32100200050627,
+        "n": 15
+      },
+      "speedup_serial_over_concurrent": 0.9967096056464092
+    },
+    "two_large_matmul_chains": {
+      "A_alone": {
+        "max_ms": 86.35726600005,
+        "median_ms": 85.29839500079106,
+        "min_ms": 85.0630770000862,
+        "n": 15
+      },
+      "B_alone": {
+        "max_ms": 86.31765700010874,
+        "median_ms": 85.41083799900662,
+        "min_ms": 84.84929199948965,
+        "n": 15
+      },
+      "concurrent": {
+        "max_ms": 172.54404400046042,
+        "median_ms": 172.09460599951854,
+        "min_ms": 171.3803069997084,
+        "n": 15
+      },
+      "ideal_overlap_speedup_bound": 1.9986835043321216,
+      "serial": {
+        "max_ms": 170.73154100035026,
+        "median_ms": 170.35417200168013,
+        "min_ms": 169.77872400093474,
+        "n": 15
+      },
+      "speedup_serial_over_concurrent": 0.9898867603215683
+    },
+    "two_tiny_matmul_chains": {
+      "A_alone": {
+        "max_ms": 16.711612999642966,
+        "median_ms": 14.730106999195414,
+        "min_ms": 14.471206000962411,
+        "n": 15
+      },
+      "B_alone": {
+        "max_ms": 15.067538999574026,
+        "median_ms": 14.771942000152194,
+        "min_ms": 14.581789999283501,
+        "n": 15
+      },
+      "concurrent": {
+        "max_ms": 35.616324999864446,
+        "median_ms": 29.1470140000456,
+        "min_ms": 28.773279000233742,
+        "n": 15
+      },
+      "ideal_overlap_speedup_bound": 1.9971679416994497,
+      "serial": {
+        "max_ms": 29.796729000736377,
+        "median_ms": 29.40164299980097,
+        "min_ms": 28.5116819995892,
+        "n": 15
+      },
+      "speedup_serial_over_concurrent": 1.008736023517022
+    }
+  }
+}

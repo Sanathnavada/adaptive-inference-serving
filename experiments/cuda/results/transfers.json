@@ -1,0 +1,74 @@
+{
+  "config": {
+    "reps": 15,
+    "warmup": 5
+  },
+  "environment": {
+    "capability": "7.5",
+    "cuda": "13.0",
+    "device": "NVIDIA GeForce GTX 1650",
+    "gpu_state_at_start": "1665 MHz, 49.09 W, 70.80",
+    "python": "3.12.3",
+    "sm_count": 14,
+    "torch": "2.14.1+cu130",
+    "total_mem_mib": 4095
+  },
+  "experiment": "transfers",
+  "results": {
+    "copy_compute_overlap_64MiB": {
+      "compute_alone": {
+        "max_ms": 65.36842500099738,
+        "median_ms": 64.12657799955923,
+        "min_ms": 63.89754900010303,
+        "n": 15
+      },
+      "concurrent": {
+        "max_ms": 67.44805999915116,
+        "median_ms": 67.03690699941944,
+        "min_ms": 66.55952699838963,
+        "n": 15
+      },
+      "copy_alone": {
+        "max_ms": 11.445963998994557,
+        "median_ms": 11.038905999157578,
+        "min_ms": 10.606686000755872,
+        "n": 15
+      },
+      "serial": {
+        "max_ms": 77.10832799966738,
+        "median_ms": 75.92931799990765,
+        "min_ms": 72.62027899923851,
+        "n": 15
+      },
+      "speedup_serial_over_concurrent": 1.1326494821809905
+    },
+    "h2d_4MiB_pageable": {
+      "gb_per_s": 3.6697252038432526,
+      "max_ms": 3.2515100010641618,
+      "median_ms": 1.064452999344212,
+      "min_ms": 0.9152619986707577,
+      "n": 15
+    },
+    "h2d_4MiB_pinned": {
+      "gb_per_s": 5.296337266459097,
+      "max_ms": 1.0518710005271714,
+      "median_ms": 0.7375380009762011,
+      "min_ms": 0.7077199988998473,
+      "n": 15
+    },
+    "h2d_64MiB_pageable": {
+      "gb_per_s": 4.157710127476862,
+      "max_ms": 16.20306199947663,
+      "median_ms": 15.032313000119757,
+      "min_ms": 13.71712599939201,
+      "n": 15
+    },
+    "h2d_64MiB_pinned": {
+      "gb_per_s": 5.718603881219611,
+      "max_ms": 11.127073999887216,
+      "median_ms": 10.929240999757894,
+      "min_ms": 10.627092999129673,
+      "n": 15
+    }
+  }
+}

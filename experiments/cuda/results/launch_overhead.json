@@ -1,0 +1,64 @@
+{
+  "config": {
+    "reps": 15,
+    "warmup": 5
+  },
+  "environment": {
+    "capability": "7.5",
+    "cuda": "13.0",
+    "device": "NVIDIA GeForce GTX 1650",
+    "gpu_state_at_start": "1380 MHz, 16.39 W, 67.50",
+    "python": "3.12.3",
+    "sm_count": 14,
+    "torch": "2.14.1+cu130",
+    "total_mem_mib": 4095
+  },
+  "experiment": "launch_overhead",
+  "results": {
+    "one_large_add_eager": {
+      "host": {
+        "max_ms": 0.19779099966399372,
+        "median_ms": 0.017889999071485363,
+        "min_ms": 0.014171000657370314,
+        "n": 15
+      },
+      "total": {
+        "max_ms": 0.5368900001485599,
+        "median_ms": 0.26995199914381374,
+        "min_ms": 0.2591980010038242,
+        "n": 15
+      }
+    },
+    "tiny_adds_eager": {
+      "host": {
+        "max_ms": 13.990776000355254,
+        "median_ms": 9.868930999800796,
+        "min_ms": 9.189124999466003,
+        "n": 15
+      },
+      "n_ops": 1000,
+      "total": {
+        "max_ms": 14.150778000839637,
+        "median_ms": 10.025113000665442,
+        "min_ms": 9.298573999330983,
+        "n": 15
+      }
+    },
+    "tiny_adds_graph_replay": {
+      "host": {
+        "max_ms": 0.06432299960579257,
+        "median_ms": 0.017185999240609817,
+        "min_ms": 0.010150999514735304,
+        "n": 15
+      },
+      "max_abs_diff_vs_eager": 0.0,
+      "n_ops": 1000,
+      "total": {
+        "max_ms": 1.9391120004002005,
+        "median_ms": 1.7511709993414115,
+        "min_ms": 1.6864469998836285,
+        "n": 15
+      }
+    }
+  }
+}

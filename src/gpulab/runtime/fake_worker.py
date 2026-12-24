@@ -65,3 +65,67 @@ class FakeWorker:
         return Completion(batch.batch_id, batch.slot, results, worker_received_ns=batch.dispatch_ns,
                           launch_start_ns=batch.dispatch_ns, launch_end_ns=batch.dispatch_ns,
                           gpu_done_observed_ns=now_ns, result_ready_ns=now_ns)
+
+
+class FakeBackend:
+    """Real-time fake behind the ExecutionBackend interface, so worker processes and IPC can be tested on a
+    CPU-only machine with the exact protocol the CUDA worker uses. Completion is wall-clock based."""
+
+    def __init__(self, spec: FakeWorkerSpec | None = None, device_label: str = "fake-gpu-0") -> None:
+        import time
+
+        self._now = time.monotonic_ns
+        self.spec = spec or FakeWorkerSpec.default()
+        self.device_uuid = device_label
+        self.generation = 1
+        self._slots: dict[int, tuple[Batch, int, int]] = {}  # slot -> (batch, done_ns, received_ns)
+        self._loaded: set[str] = set()
+
+    def prepare(self, device_index: int, slot_count: int, generation: int = 1) -> None:
+        self.device_uuid, self.generation, self._n = f"fake-gpu-{device_index}", generation, slot_count
+
+    def load(self, model_spec):
+        from gpulab.runtime.backend import ResidencyInfo
+
+        self._loaded.add(model_spec.id)
+        return ResidencyInfo(model_spec.key, "fake", 0, 0)
+
+    def warm(self, model_key, sample_counts) -> None:
+        pass
+
+    def submit(self, batch: Batch, slot_id: int):
+        received = self._now()
+        if slot_id in self._slots:
+            raise RuntimeError(f"slot {slot_id} is busy")
+        if batch.slot.generation != self.generation:
+            raise RuntimeError("stale generation or wrong device in batch slot")
+        cost = self.spec.costs[batch.model.model_id]
+        busy = [b.model.model_id for b, _, _ in self._slots.values()]
+        service = cost.base_ns + cost.per_sample_ns * batch.total_samples
+        for other in busy:
+            service = round(service * self.spec.pair_penalty.get((batch.model.model_id, other), 1.0))
+        self._slots[slot_id] = (batch, received + service, received)
+        return slot_id
+
+    def poll(self, handle):
+        batch, done_ns, received = self._slots[handle]
+        now = self._now()
+        if now < done_ns:
+            return None
+        del self._slots[handle]
+        results = tuple(
+            Result(r.request_id, "failed", error_code="fake_failure") if r.request_id in self.spec.fail_request_ids
+            else Result(r.request_id, "succeeded", digest="fake")
+            for r in batch.requests)
+        return Completion(batch.batch_id, batch.slot, results, received, received, received, now, now)
+
+    def unload(self, model_key) -> None:
+        self._loaded.discard(model_key.model_id)
+
+    def memory_snapshot(self):
+        from gpulab.runtime.backend import MemorySnapshot
+
+        return MemorySnapshot(0, 0, 1 << 32, 1 << 32, 0, 0)
+
+    def close(self) -> None:
+        pass
