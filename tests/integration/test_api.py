@@ -3,6 +3,7 @@ import dataclasses
 import shutil
 import struct
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -64,11 +65,34 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(len(j["output"]["sha256"]), 64)
         self.assertIsNotNone(j["timing_ms"]["total"])
 
+    def test_health_and_readiness_after_a_worker_dies(self):
+        c = self.client()
+        svc = c.app.state.svc
+        victim = next(iter(svc.sup.workers.values()))
+        victim.process.kill()
+        end = time.monotonic() + 15
+        while c.get("/ready").status_code == 200 and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(c.get("/health").json(), {"status": "alive"})  # the process is up even when a device is not
+        r = c.get("/ready")
+        self.assertEqual(r.status_code, 503)
+        devices = r.json()["devices"]
+        self.assertEqual(sorted(d["healthy"] for d in devices.values()), [False, True])
+        models = {m["model_id"]: m for m in c.get("/v1/models").json()}
+        self.assertEqual(len(models["resnet50"]["ready_on"]), 1)  # placement shrinks to the healthy device
+        self.assertEqual(c.post("/v1/infer", json=body(model_id="resnet50", traffic_class="background",
+                                                        deadline_ms=None)).status_code, 200)
+        dead_only = [m for m, info in models.items() if not info["ready_on"]]
+        for model_id in dead_only:  # a model with no healthy placement answers with a typed, retryable 503
+            r = c.post("/v1/infer", json=body(model_id=model_id))
+            self.assertEqual(r.status_code, 503, r.text)
+            self.assertTrue(r.json()["retryable"])
+
     def test_finished_rows_are_released_and_ids_can_be_reused(self):
         c = self.client()
         for _ in range(5):
             self.assertEqual(c.post("/v1/infer", json=body(request_id="again")).status_code, 200)
-        svc = c.app.state.s.svc
+        svc = c.app.state.svc
         self.assertEqual(svc.ledger.retained, 0)
         self.assertEqual(svc.ledger.counts()["succeeded"], 5)
         self.assertEqual(c.get("/v1/status").json()["counts"]["succeeded"], 5)

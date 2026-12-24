@@ -21,6 +21,8 @@ Serve the API on loopback and run a policy matrix:
 ```bash
 .venv/bin/gpulab serve --config configs/local.toml --policy uncontrolled --out runs/serve1
 .venv/bin/gpulab matrix --suite configs/suites/screen_local.toml --out runs/screen
+.venv/bin/gpulab calibrate-pace --suite configs/suites/screen_local.toml --scenario configs/scenarios/smoke_mixed.toml --out runs/pace_cal
+.venv/bin/gpulab export runs/screen/smoke_mixed__static_gate__rep0
 ```
 
 Status: P0 (doctor), P1 (contracts, config, traces, ledger, journal, accounting, validation, fake runs) and P2
@@ -28,6 +30,7 @@ Status: P0 (doctor), P1 (contracts, config, traces, ledger, journal, accounting,
 device sync, measured memory plan, spawned CUDA workers with a bounded IPC supervisor, CUDA lab) are done and tested on
 the local GTX 1650. P3 (queues, batching, single-writer scheduler actor, six baseline policies, live service, HTTP API, suite runner) is
 implemented and tested, including the `contexts` mode (one worker process per model) and a per-class stream priority
-option; a few P3 leftovers remain (see CLAUDE.md section 11). Fake runs are labelled
+option. Benchmarks can also drive the service over loopback HTTP (`--ingress http`), an interrupted run keeps its
+evidence as a `partial` run, and `gpulab export` writes CSV views. Pace calibration matches the gated rate on the real GPU within about 4% on median (see CLAUDE.md section 11). Fake runs are labelled
 `cpu_fake` and are never performance evidence. First finding: extra CUDA streams gave no throughput gain on this
 laptop GPU (see `docs/experiments/cuda_lab.md`).

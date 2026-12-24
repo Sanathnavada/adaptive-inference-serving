@@ -204,6 +204,9 @@ work changed, and never while a timed benchmark is running (contention corrupts 
 P0 to P2 done and tested. P3 is functionally complete and tested: queues, batching, scheduler actor, six baseline
 policies, live service, HTTP API and client, suite runner, bounded serve retention, closed-loop background, resident
 input, the contexts runner, the P0.4 reproduction, and P3.7 (contexts serving mode and stream priority option, ADR 002
-and 003). Open P3 items: signal-shutdown test, HTTP runs through the benchmark pipeline, derived CSV views, pace
-calibration within 5%. Then P4, which profiles every mode and builds mode selection.
+and 003) and the P3 leftovers: signal shutdown (partial manifest, exit 130), HTTP runs through the benchmark pipeline
+(`gpulab run --ingress http`), CSV views (`gpulab export`, `report.csv`) and pace calibration (`gpulab calibrate-pace`).
+Pace calibration is implemented and checked on the real GPU with closed-loop background: paced delivered 1.04 of the
+gated rate (0.99 to 1.06), within 5% in 2 of 3 seed blocks, so the strict per-block rule is not yet met (the gated
+rate itself varies about 7% across seeds). Then P4, which profiles every mode and builds mode selection.
 Open items: CUDA graph and nsys work (native Linux only).

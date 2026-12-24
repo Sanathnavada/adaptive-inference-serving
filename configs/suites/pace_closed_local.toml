@@ -1,0 +1,14 @@
+# Pace check on the closed-loop background shape, where the gate actually throttles background work.
+name = "pace_closed_local"
+config = "configs/local.toml"
+scenarios = ["configs/scenarios/historical_closed_15.toml"]
+repetitions = 3
+seed_base = 7000
+cooldown_s = 4.0
+
+[[policies]]
+name = "static_gate"
+
+[[policies]]
+name = "paced"
+pace_rate_samples_per_s = 118.12

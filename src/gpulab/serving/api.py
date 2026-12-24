@@ -8,7 +8,7 @@ import math
 import time
 import uuid
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import FastAPI, Request as HttpRequest
@@ -35,15 +35,6 @@ _OUTCOMES = {
 }
 
 
-@dataclass
-class AppState:
-    svc: InferenceService
-    cfg: RunConfig
-    registry: ModelRegistry
-    out_dir: Path
-    manifest: ManifestWriter
-
-
 def _error(status: int, code: str, message: str, request_id: str | None = None, retryable: bool = False):
     return JSONResponse(ErrorBody(request_id=request_id, code=code, message=message, retryable=retryable).model_dump(),
                         status_code=status)
@@ -56,6 +47,7 @@ def _finite(data: bytes, dtype: str) -> bool:
 
 def create_app(cfg: RunConfig, registry: ModelRegistry, policy: PolicyConfig, out_dir: str | Path, backend: str,
                solo: SoloCosts | None = None, fake_spec=None) -> FastAPI:
+    """The serving app: its lifespan owns the run directory, the manifest and the service."""
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         out = Path(out_dir)
@@ -66,7 +58,7 @@ def create_app(cfg: RunConfig, registry: ModelRegistry, policy: PolicyConfig, ou
         svc = InferenceService(cfg, registry, policy, out, run_id, backend, solo, fake_spec, output_mode="tensor",
                                serve_mode=True)
         await asyncio.to_thread(svc.start)
-        app.state.s = AppState(svc, cfg, registry, out, manifest)
+        app.state.svc = svc
         try:
             yield
         finally:
@@ -76,6 +68,20 @@ def create_app(cfg: RunConfig, registry: ModelRegistry, policy: PolicyConfig, ou
                                            f"{dropped} oldest journal segments deleted by retention cap" if dropped else "") if r)
             manifest.finalize("partial" if reason else "complete", svc.journal.segment_paths, reason or None)
 
+    return _build_app(cfg, registry, lifespan)
+
+
+def create_app_for_service(svc: InferenceService, cfg: RunConfig, registry: ModelRegistry) -> FastAPI:
+    """The same routes over a service the caller owns (the HTTP benchmark): the app neither starts nor stops it."""
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.svc = svc
+        yield
+
+    return _build_app(cfg, registry, lifespan)
+
+
+def _build_app(cfg: RunConfig, registry: ModelRegistry, lifespan: Callable) -> FastAPI:
     app = FastAPI(title="gpulab", lifespan=lifespan)
 
     @app.get("/health")
@@ -84,13 +90,13 @@ def create_app(cfg: RunConfig, registry: ModelRegistry, policy: PolicyConfig, ou
 
     @app.get("/ready")
     async def ready():
-        st = await asyncio.to_thread(app.state.s.svc.status)
+        st = await asyncio.to_thread(app.state.svc.status)
         ok = bool(st["devices"]) and all(d["healthy"] for d in st["devices"].values())
         return JSONResponse({"ready": ok, "devices": st["devices"]}, status_code=200 if ok else 503)
 
     @app.get("/v1/models")
     async def models():
-        st = await asyncio.to_thread(app.state.s.svc.status)
+        st = await asyncio.to_thread(app.state.svc.status)
         out = []
         for mid in registry.ids():
             spec = registry.get_spec(mid)
@@ -103,11 +109,11 @@ def create_app(cfg: RunConfig, registry: ModelRegistry, policy: PolicyConfig, ou
 
     @app.get("/v1/status")
     async def status():
-        return await asyncio.to_thread(app.state.s.svc.status)
+        return await asyncio.to_thread(app.state.svc.status)
 
     @app.post("/v1/infer")
     async def infer(http: HttpRequest):
-        st: AppState = app.state.s
+        svc: InferenceService = app.state.svc
         declared = http.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
             return _error(413, "body_too_large", f"body exceeds {MAX_BODY_BYTES} bytes")
@@ -147,18 +153,21 @@ def create_app(cfg: RunConfig, registry: ModelRegistry, policy: PolicyConfig, ou
                 return _error(422, "invalid_input", "tensor contains NaN or Inf", rid)
             inp = InputSpec("tensor", shape, body.input.dtype, data=data)
 
-        now = st.svc.now_ns()
-        deadline = None if body.deadline_ms is None else now + round(body.deadline_ms * 1e6)
-        req = Request(st.svc.run_id, rid, ModelKey(spec.id, spec.revision, spec.precision, spec.backend),
-                      TrafficClass(body.traffic_class), inp, body.samples, now, now, deadline)
+        now = svc.now_ns()
+        intended = now - round(body.intended_lag_ms * 1e6)  # an open-loop client reports how late it sent this request
+        if intended < 0:
+            return _error(422, "invalid_request", "intended_lag_ms is longer than the service has been running", rid)
+        deadline = None if body.deadline_ms is None else intended + round(body.deadline_ms * 1e6)
+        req = Request(svc.run_id, rid, ModelKey(spec.id, spec.revision, spec.precision, spec.backend),
+                      TrafficClass(body.traffic_class), inp, body.samples, intended, now, deadline)
         try:
-            handle = st.svc.submit_request(req)
+            handle = svc.submit_request(req)
         except ServiceClosed:
             return _error(503, "shutting_down", "service is stopping", rid, True)
         try:
             res = await asyncio.wait_for(asyncio.wrap_future(handle.future), cfg.server.response_timeout_ms / 1000)
         except TimeoutError:
-            st.svc.cancel(rid)  # queued work is cancelled; dispatched work keeps its slot until the worker finishes
+            svc.cancel(rid)  # queued work is cancelled; dispatched work keeps its slot until the worker finishes
             return _error(504, "response_timeout", "server wait budget exceeded", rid, True)
         except LedgerError as exc:
             return _error(409, "duplicate_request_id", str(exc), rid)

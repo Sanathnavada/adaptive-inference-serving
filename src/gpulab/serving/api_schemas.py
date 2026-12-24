@@ -29,6 +29,9 @@ class InferRequest(BaseModel):
     samples: int = Field(default=1, ge=1, le=1024)
     traffic_class: Literal["critical", "background"] = "critical"
     deadline_ms: float | None = Field(default=None, gt=0, le=3_600_000)
+    # How long before this request was sent the client intended to send it. Lets an open-loop client keep deadlines
+    # anchored to the intended time instead of the arrival time (coordinated-omission correction); 0 for ordinary use.
+    intended_lag_ms: float = Field(default=0.0, ge=0, le=3_600_000)
     request_id: str | None = Field(default=None, pattern=ID_PATTERN)
     output_mode: Literal["tensor", "digest"] = "tensor"
 

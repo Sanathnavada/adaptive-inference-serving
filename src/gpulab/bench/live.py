@@ -9,6 +9,7 @@ from importlib import metadata
 from pathlib import Path
 
 from gpulab.bench.accounting import NS, Window, summarize
+from gpulab.bench.clients import LoopbackHttpIngress
 from gpulab.bench.producer import ArrivalProducer
 from gpulab.bench.run import request_from_arrival
 from gpulab.bench.trace import Arrival, generate_trace, write_trace
@@ -24,6 +25,8 @@ from gpulab.serving.service import InferenceService
 CLOSED_LOOP_PREFIX = "cl-"  # ids of requests offered by closed-loop streams; they are not in workload.jsonl
 LEAD_IN_NS = 1_000_000_000
 BURN_IN_S = 3.0  # GPU keepalive before the window so every run starts from comparable clocks
+ANCHOR_TOLERANCE_MS = 50.0  # HTTP runs: how far a request's ledger intended time may trail its planned time (transit)
+INTERRUPT_DRAIN_S = 2.0  # an interrupted run waits this long for in-flight work before it stops the workers
 
 
 def _versions() -> dict:
@@ -91,10 +94,42 @@ class _ClosedLoop:
             self.error = exc
 
 
+class StopRequest:
+    """Asks a running benchmark to end early. The CLI's signal handler calls `request`; the run loop ends the run
+    cleanly within about 100 ms. `accepting` is True once the run loop is watching for it."""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+        self.reason: str | None = None
+        self.accepting = False
+
+    def request(self, reason: str) -> None:
+        self.reason = self.reason or reason
+        self._event.set()
+
+    def is_set(self) -> bool:
+        return self._event.is_set()
+
+
+def _wait_for_producer(producer: ArrivalProducer, stop: StopRequest, timeout_s: float) -> None:
+    end = time.monotonic() + timeout_s
+    while producer.alive() and not stop.is_set() and time.monotonic() < end:
+        producer.join(0.1)
+
+
 def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, seed: int, out_dir: str | Path,
-             policy: PolicyConfig, solo: SoloCosts | None = None, fake_spec=None, telemetry: bool = True) -> dict:
+             policy: PolicyConfig, solo: SoloCosts | None = None, fake_spec=None, telemetry: bool = True,
+             ingress: str = "direct", http_output_mode: str = "digest", stop: StopRequest | None = None) -> dict:
+    """`ingress` is "direct" (the producer calls the service) or "http" (the producer sends loopback HTTP requests to
+    the serving app over the same service). `stop` lets the caller end the run early; an interrupted or aborted run
+    keeps its journal, stops its workers and gets a `partial` manifest."""
     if cfg.execution_kind not in {"real_cuda", "cpu_fake"}:
         raise ConfigError(f"run_live does not support execution_kind {cfg.execution_kind!r}")
+    if ingress not in {"direct", "http"}:
+        raise ConfigError(f"ingress must be 'direct' or 'http', got {ingress!r}")
+    if ingress == "http" and any(t.closed_loop for t in scenario.traffic):
+        raise ConfigError("closed-loop streams are offered straight to the service; run them with ingress = 'direct'")
+    stop = stop or StopRequest()
     backend = "torch" if cfg.execution_kind == "real_cuda" else "fake"
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=False)
@@ -107,43 +142,80 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
     manifest = ManifestWriter(out, run_id, cfg.execution_kind, {
         "config_hash": fingerprint(cfg), "scenario_hash": fingerprint(scenario), "policy_hash": fingerprint(policy),
         "trace_hash": trace_hash, "seed": seed, "policy": policy.name, "input_placement": cfg.fixture_mode, "versions": _versions(),
+        "ingress": ingress, "anchor_tolerance_ms": ANCHOR_TOLERANCE_MS if ingress == "http" else 0.0,
         "limitations": [] if backend == "torch" else ["cpu_fake: durations are synthetic; not a performance result"],
     })
     manifest.start()
-    svc = InferenceService(cfg, registry, policy, out, run_id, backend, solo, fake_spec)
+    raw_files = ["events.jsonl", "workload.jsonl", "resolved_config.json"]
+    svc = InferenceService(cfg, registry, policy, out, run_id, backend, solo, fake_spec,
+                           output_mode="tensor" if ingress == "http" and http_output_mode == "tensor" else "digest")
     try:
         svc.start()
     except BaseException as exc:
-        manifest.finalize("invalid", [], f"service failed to start: {exc}")
+        interrupted = isinstance(exc, KeyboardInterrupt)
+        manifest.finalize("partial" if interrupted else "invalid", [],
+                          f"interrupted during startup ({exc})" if interrupted else f"service failed to start: {exc}")
         raise
-    sampler = None
-    if telemetry and backend == "torch":
-        sampler = TelemetrySampler(out / "telemetry.jsonl", 1.0, svc.origin_ns)
-        sampler.start()
+    sampler = http = None
+    producer = closed = None
+    unfinished: list[str] = []
+    try:
+        if telemetry and backend == "torch":
+            sampler = TelemetrySampler(out / "telemetry.jsonl", 1.0, svc.origin_ns)
+            sampler.start()
+            raw_files.append("telemetry.jsonl")
+        if backend == "torch":
+            svc.burn_in(BURN_IN_S)
+        t0 = svc.now_ns() + LEAD_IN_NS
+        window = Window(t0 + round(scenario.warmup_s * NS), t0 + round(scenario.duration_s * NS),
+                        t0 + round((scenario.duration_s + scenario.drain_timeout_s) * NS))
+        handles = []
 
-    if backend == "torch":
-        svc.burn_in(BURN_IN_S)
-    t0 = svc.now_ns() + LEAD_IN_NS
-    window = Window(t0 + round(scenario.warmup_s * NS), t0 + round(scenario.duration_s * NS),
-                    t0 + round((scenario.duration_s + scenario.drain_timeout_s) * NS))
-    handles = []
+        def direct_sink(a, intended_ns, actual_ns) -> bool:
+            # The producer works in absolute monotonic ns; the journal and ledger use ns since service start.
+            req = request_from_arrival(run_id, a, registry, intended_ns - svc.origin_ns, svc.now_ns())
+            handles.append(svc.submit_request(req))
+            return True
 
-    def sink(a, intended_ns, actual_ns) -> bool:
-        # The producer works in absolute monotonic ns; the journal and ledger use ns since service start.
-        req = request_from_arrival(run_id, a, registry, intended_ns - svc.origin_ns, svc.now_ns())
-        handles.append(svc.submit_request(req))
-        return True
-
-    # The service clock and the producer clock must agree: the producer reads the same monotonic clock.
-    producer = ArrivalProducer(trace, sink)
-    closed = _ClosedLoop(scenario, svc, registry, run_id, t0, handles)
-    producer.start(svc.origin_ns + t0)
-    closed.start()
-    producer.join(scenario.duration_s + LEAD_IN_NS / NS + 30)
-    closed.stop()
-    unfinished = svc.finish(scenario.drain_timeout_s)
-    if sampler:
-        sampler.stop()
+        if ingress == "http":
+            http = LoopbackHttpIngress(svc, cfg, registry, http_output_mode)
+        # The service clock and the producer clock must agree: the producer reads the same monotonic clock.
+        producer = ArrivalProducer(trace, http.client.sink if http else direct_sink)
+        closed = _ClosedLoop(scenario, svc, registry, run_id, t0, handles)
+        producer.start(svc.origin_ns + t0)
+        closed.start()
+        stop.accepting = True
+        _wait_for_producer(producer, stop, scenario.duration_s + LEAD_IN_NS / NS + 30)
+        interrupted_by = stop.reason if stop.is_set() else None
+        if interrupted_by:
+            producer.stop()
+        closed.stop()
+        drain_s = min(scenario.drain_timeout_s, INTERRUPT_DRAIN_S) if interrupted_by else scenario.drain_timeout_s
+        if http:
+            http.wait_idle(drain_s)
+        unfinished = svc.finish(drain_s)
+        if http:
+            http.close()
+            http.write_outcomes(out / "client_outcomes.jsonl")
+            raw_files.append("client_outcomes.jsonl")
+        if sampler:
+            sampler.stop()
+    except BaseException as exc:
+        # An unexpected error or a forced interrupt: stop everything that is running, keep the evidence, mark partial.
+        producer and producer.stop()
+        closed and closed.stop()
+        cleanup_error = None
+        try:
+            svc.finish(0.0)
+        except Exception as cleanup_exc:  # noqa: BLE001 - the original failure is re-raised; this is recorded with it
+            cleanup_error = f"{type(cleanup_exc).__name__}: {cleanup_exc}"
+        if http:
+            http.close()
+        if sampler:
+            sampler.stop()
+        reason = f"aborted by {type(exc).__name__}: {exc}" + (f"; cleanup failed: {cleanup_error}" if cleanup_error else "")
+        manifest.finalize("partial", [out / n for n in raw_files if (out / n).exists()], reason)
+        raise
 
     lag_threshold_ns = max(2_000_000, round(0.05 * min([a.deadline_ms for a in trace if a.deadline_ms] or [1e9]) * 1e6))
     late = sum(1 for lag in producer.lags_ns if lag > lag_threshold_ns)
@@ -158,9 +230,18 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
         "worker_failures": svc.sched.stats.worker_failures, "ignored_completions": svc.sched.stats.ignored_completions,
         "ipc_full": svc.sched.stats.ipc_full, "dispatched_batches": svc.sched.stats.dispatched_batches,
         "closed_loop_submitted": closed.submitted, "closed_loop_error": None if closed.error is None else repr(closed.error),
+        "interrupted_by": interrupted_by,
     }
     problems = []
-    if producer.error is not None or len(producer.lags_ns) != len(trace):
+    if http:
+        statuses: dict[str, int] = {}
+        for o in http.client.outcomes:
+            statuses[str(o.status_code)] = statuses.get(str(o.status_code), 0) + 1
+        quality.update(http_sent=len(http.client.outcomes), http_refused=len(http.client.refused),
+                       http_transport_errors=statuses.get("None", 0), http_status_counts=statuses)
+        if quality["http_refused"] or quality["http_transport_errors"]:
+            problems.append("the HTTP client refused or lost arrivals: latency comparison invalid")
+    if not interrupted_by and (producer.error is not None or len(producer.lags_ns) != len(trace)):
         problems.append("arrival producer did not deliver the whole trace")
     if svc.crashed is not None:
         problems.append("scheduler thread crashed")
@@ -173,17 +254,20 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
     problems += run.problems
     summary = summarize(run, window, cfg.execution_kind)
     if policy.name == "paced" and policy.pace_rate_samples_per_s:
-        bg = summary["classes"].get("background")  # a pacing control is only meaningful if it delivered its rate
+        bg = summary["classes"].get("background")  # delivered rate over target; capped by the offered background load
         quality["pace_target_samples_per_s"] = policy.pace_rate_samples_per_s
         quality["pace_achieved_ratio"] = (bg["samples_per_s_in_window"] / policy.pace_rate_samples_per_s) if bg else 0.0
     summary["quality"] = quality
     (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n")
+    raw_files.append("summary.json")
     manifest._doc.update({  # noqa: SLF001 - fields only known after the run
         "window": {"t0_ns": t0, "measure_start_ns": window.measure_start_ns, "measure_end_ns": window.measure_end_ns,
                    "cutoff_ns": window.cutoff_ns},
         "devices": svc.devices, "unfinished_at_cutoff": len(unfinished), "quality": quality})
-    arts = [out / n for n in ("events.jsonl", "workload.jsonl", "summary.json", "resolved_config.json")]
-    if sampler:
-        arts.append(out / "telemetry.jsonl")
-    manifest.finalize("invalid" if problems else "complete", arts, "; ".join(problems[:3]) if problems else None)
+    arts = [out / n for n in raw_files]
+    if interrupted_by:
+        manifest.finalize("partial", arts, f"interrupted by {interrupted_by} after {len(producer.lags_ns)} of "
+                                           f"{len(trace)} arrivals were delivered")
+    else:
+        manifest.finalize("invalid" if problems else "complete", arts, "; ".join(problems[:3]) if problems else None)
     return summary

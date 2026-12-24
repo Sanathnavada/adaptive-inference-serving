@@ -32,16 +32,26 @@ def validate_run(run_dir: str | Path) -> list[str]:
     closed = {i for i in offered if i.startswith("cl-")}  # offered by closed-loop streams, not in the workload file
     offered -= closed
     planned = {a.request_id for a in trace}
-    if offered != planned:
+    interrupted = (manifest.get("quality") or {}).get("interrupted_by")
+    if interrupted:  # an interrupted run offered a prefix of the planned arrivals, never anything else
+        if not offered <= planned:
+            problems.append(f"offered ids not in the workload: {sorted(offered - planned)[:5]}")
+    elif offered != planned:
         problems.append(f"offered ids differ from workload: missing {sorted(planned - offered)[:5]}, "
                         f"extra {sorted(offered - planned)[:5]}")
     t0 = manifest["window"]["t0_ns"]
+    # A direct run records the planned intended time exactly. An HTTP run records it minus nothing but transit: the
+    # server subtracts the client's reported send lag from its own clock, so it may trail the plan by up to the tolerance.
+    tolerance_ns = round(manifest.get("anchor_tolerance_ms", 0.0) * 1e6)
     for a in trace:
         row = run.rows.get(a.request_id)
         if row is None:
             continue
-        if row.intended_ns != t0 + a.offset_ns:
-            problems.append(f"{a.request_id}: intended_ns does not match workload offset")
+        drift = row.intended_ns - (t0 + a.offset_ns)
+        off_plan = not 0 <= drift <= tolerance_ns if tolerance_ns else drift != 0
+        if off_plan:
+            problems.append(f"{a.request_id}: intended_ns is {drift / 1e6:.3f} ms from the workload offset "
+                            f"(allowed 0 to {tolerance_ns / 1e6:.0f} ms)")
         want = None if a.deadline_ms is None else row.intended_ns + round(a.deadline_ms * 1e6)
         if row.deadline_ns != want:
             problems.append(f"{a.request_id}: deadline_ns does not match intended + deadline_ms")

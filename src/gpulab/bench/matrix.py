@@ -4,6 +4,7 @@ policy in a block sees the identical arrival trace."""
 
 import json
 import random
+import statistics
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 from gpulab.bench.live import run_live
 from gpulab.bench.run import run_fake
 from gpulab.config import SuiteConfig, fingerprint, load_run_config, load_scenario
+from gpulab.errors import ConfigError
 from gpulab.observe.manifest import code_identity
 from gpulab.runtime.models import ModelRegistry
 from gpulab.serving.policies import PolicyConfig
@@ -51,6 +53,49 @@ def _reusable(run_dir: Path, scenario, policy, cfg, seed: int) -> bool:
             and m["code"]["commit"] == code["commit"] and m["code"]["diff_sha256"] == code["diff_sha256"])
 
 
+def _execute(cfg, scenario, registry, seed: int, run_dir: Path, policy: PolicyConfig, solo, live: bool) -> None:
+    if cfg.execution_kind == "cpu_fake" and not live:
+        run_fake(cfg, scenario, registry, seed, run_dir, policy=policy)
+    else:
+        run_live(cfg, scenario, registry, seed, run_dir, policy, solo)
+
+
+def calibrate_pace(suite: SuiteConfig, scenario_path: str, out_dir: str | Path, seeds: list[int] | None = None,
+                   reference: str = "static_gate", solo=None) -> dict:
+    """Pick the background rate for the paced control: run the reference policy on calibration seeds and take the
+    median background samples/s it delivered. The calibration seeds must be disjoint from the suite's evaluation
+    seeds, so the paced runs are not tuned on the data they are compared on."""
+    evaluation = set(range(suite.seed_base, suite.seed_base + suite.repetitions))
+    seeds = seeds or [suite.seed_base + 1000 + i for i in range(3)]
+    if evaluation & set(seeds):
+        raise ConfigError(f"calibration seeds {sorted(evaluation & set(seeds))} overlap the suite's evaluation seeds "
+                          f"{sorted(evaluation)}; use disjoint seeds")
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=False)
+    cfg = load_run_config(suite.config)
+    registry = ModelRegistry.load(cfg.model_registry)
+    scenario = load_scenario(scenario_path)
+    runs = []
+    for seed in seeds:
+        run_dir = out / f"calibration__{reference}__s{seed}"
+        _execute(cfg, scenario, registry, seed, run_dir, PolicyConfig(reference), solo, getattr(suite, "live", False))
+        manifest = json.loads((run_dir / "manifest.json").read_text())
+        summary = json.loads((run_dir / "summary.json").read_text())
+        bg = summary["classes"].get("background")
+        if manifest["status"] != "complete" or not bg:
+            raise ConfigError(f"calibration run {run_dir.name} is {manifest['status']}: "
+                              f"{manifest.get('invalidation_reason') or 'no background class in the scenario'}")
+        runs.append({"run": run_dir.name, "seed": seed, "background_samples_per_s": bg["samples_per_s_in_window"]})
+        time.sleep(suite.cooldown_s)
+    rates = [r["background_samples_per_s"] for r in runs]
+    result = {"reference_policy": reference, "scenario": scenario.name, "config_hash": fingerprint(cfg),
+              "scenario_hash": fingerprint(scenario), "seeds": seeds, "runs": runs,
+              "pace_rate_samples_per_s": round(statistics.median(rates), 2),
+              "range_samples_per_s": [round(min(rates), 2), round(max(rates), 2)]}
+    (out / "calibration.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    return result
+
+
 def run_suite(suite: SuiteConfig, out_dir: str | Path, solo=None) -> list[dict]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -68,10 +113,7 @@ def run_suite(suite: SuiteConfig, out_dir: str | Path, solo=None) -> list[dict]:
             if run_dir.exists():  # never overwrite: a stale or invalid attempt is kept under a new name
                 run_dir.rename(out / f"{spec.run_name}.attempt-{int(time.time())}")
             try:
-                if cfg.execution_kind == "cpu_fake" and not getattr(suite, "live", False):
-                    run_fake(cfg, scenario, registry, spec.seed, run_dir, policy=spec.policy)
-                else:
-                    run_live(cfg, scenario, registry, spec.seed, run_dir, spec.policy, solo)
+                _execute(cfg, scenario, registry, spec.seed, run_dir, spec.policy, solo, getattr(suite, "live", False))
                 entry["status"] = json.loads((run_dir / "manifest.json").read_text())["status"]
             except Exception as exc:  # noqa: BLE001 - one broken run must not hide the others
                 entry["status"], entry["error"] = "error", f"{type(exc).__name__}: {exc}"

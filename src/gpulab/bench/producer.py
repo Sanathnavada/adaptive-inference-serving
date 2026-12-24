@@ -55,6 +55,9 @@ class ArrivalProducer:
         if self._thread:
             self._thread.join(timeout)
 
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
     def lag_quantile_ns(self, q: float) -> int | None:
         """Nearest-rank quantile of observed (actual - intended) lag."""
         if not self.lags_ns:
