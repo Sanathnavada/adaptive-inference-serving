@@ -1,0 +1,22 @@
+# P5.3 calibration: heavy steady load, the floor at this rate is measured by p5_floor_r36 (critical stream alone).
+name = "p5_steady_r36_d150"
+duration_s = 25.0
+warmup_s = 5.0
+drain_timeout_s = 8.0
+repetitions = 2
+seed_base = 14400
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 36.0
+request_samples = 16
+deadline_ms = 150.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 4
+request_samples = 2

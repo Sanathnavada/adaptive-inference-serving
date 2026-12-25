@@ -1,0 +1,29 @@
+# P5.3 calibration of the fixed cap on the phased scenario, calibration seeds 14502 and 14503 (a clean re-run: the first block of the 14500 pair overlapped other work on the machine).
+name = "p5_3_cal_phased2"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_phased_r36_d150.toml"]
+repetitions = 2
+seed_base = 14502
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap2"
+
+[policies.control]
+cap = 2
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8

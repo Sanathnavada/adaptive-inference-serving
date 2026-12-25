@@ -27,3 +27,11 @@ class ControlError(GpuLabError):
 
 class ProfileError(GpuLabError):
     """A profile is unusable for this device, mode or model set: wrong fingerprint, bad schema, failed run."""
+
+
+class WorkerStartError(GpuLabError):
+    """A worker process did not reach READY: its own error (for example device_mismatch) or its final state."""
+
+
+class PlacementError(GpuLabError):
+    """No usable model placement: infeasible memory or replica constraints, or a search space beyond the planner."""

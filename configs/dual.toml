@@ -1,0 +1,23 @@
+# Two physical GPUs on one native Linux host (P6). Every model resident on both devices, which is the full-replication
+# baseline placement; restricted placements (configs/dual_restricted.toml) change only the model lists.
+#
+# Set expected_uuid for each device after `nvidia-smi -L` on the rented host (the value after "UUID:", with or without
+# the "GPU-" prefix). A worker whose CUDA device index resolves to a different physical GPU stops with device_mismatch
+# instead of serving from the wrong card. Left unset the check is skipped and the run records the UUIDs it found.
+schema_version = 1
+execution_kind = "real_cuda"
+mode = "streams"
+fixture_mode = "resident"
+model_registry = "configs/models.toml"
+worker_slots = 2
+max_outstanding = 512
+
+[[devices]]
+visible_index = 0
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]
+# expected_uuid = "GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+[[devices]]
+visible_index = 1
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]
+# expected_uuid = "GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"

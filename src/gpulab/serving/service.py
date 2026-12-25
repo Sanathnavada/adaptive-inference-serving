@@ -113,6 +113,7 @@ class InferenceService:
                         self.cfg.worker_heartbeat_ms, self.cfg.fixture_mode, self._output_mode,
                         self.cfg.same_instance_overlap, reserve_fraction=self.cfg.memory_reserve_fraction,
                         reserve_min_bytes=self.cfg.memory_reserve_min_bytes, fake_spec=self._fake_spec,
+                        expected_uuid=d.expected_uuid,
                         stream_priorities=priorities if self.cfg.mode == "streams" else {})
                     h = self.sup.start(wspec)
                     h.wakeup = self._kick.set
@@ -238,12 +239,14 @@ class InferenceService:
 
     def _on_terminal(self, entry: LedgerEntry, res: Result | None) -> None:
         fut = self._futures.pop(entry.request.request_id, None)
-        if fut is not None:
-            fut.set_result(InferenceResult(
-                entry.request.request_id, entry.state.value, entry.error_code, res, entry.deadline_met,
-                entry.request.intended_ns, entry.admitted_ns, entry.dispatch_ns, entry.terminal_ns,
-                entry.slot.device_uuid if entry.slot else None))
+        result = None if fut is None else InferenceResult(
+            entry.request.request_id, entry.state.value, entry.error_code, res, entry.deadline_met,
+            entry.request.intended_ns, entry.admitted_ns, entry.dispatch_ns, entry.terminal_ns,
+            entry.slot.device_uuid if entry.slot else None)
+        # Release the row before the caller can see the result: a client that has its answer may reuse the id at once.
         self.ledger.release(entry.request.request_id)
+        if fut is not None:
+            fut.set_result(result)
 
     def _loop(self) -> None:
         try:

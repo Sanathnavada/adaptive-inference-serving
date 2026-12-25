@@ -1,0 +1,37 @@
+# P5.3 held-out, heavy steady load (36 per second, 150 ms): fixed caps against the adaptive controller. Seeds 15100 to 15104. floor_miss_ratio 0.01 is the calibration floor 0.9% rounded up.
+name = "p5_3_eval_steady36"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_steady_r36_d150.toml"]
+repetitions = 5
+seed_base = 15100
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap2"
+
+[policies.control]
+cap = 2
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8
+
+[[policies]]
+name = "adaptive"
+label = "adaptive"
+
+[policies.control]
+floor_miss_ratio = 0.01
+target_miss_ratio = 0.02

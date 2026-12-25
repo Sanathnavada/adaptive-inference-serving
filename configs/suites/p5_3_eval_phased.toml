@@ -1,0 +1,47 @@
+# P5.3 held-out, phased load: fixed caps against the adaptive controller and its slow-restore variant. Seeds 15000 to 15004. floor_miss_ratio 0.005 is the P5.3 calibration floor of this stream (0.9% at 36 per second over a third of the requests, rounded up to the next half point); target 0.02 matches the baseline rule (floor plus 2 points).
+name = "p5_3_eval_phased"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_phased_r36_d150.toml"]
+repetitions = 5
+seed_base = 15000
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap2"
+
+[policies.control]
+cap = 2
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8
+
+[[policies]]
+name = "adaptive"
+label = "adaptive"
+
+[policies.control]
+floor_miss_ratio = 0.005
+target_miss_ratio = 0.02
+
+[[policies]]
+name = "adaptive"
+label = "adaptive-slow"
+
+[policies.control]
+floor_miss_ratio = 0.005
+target_miss_ratio = 0.02
+exit_low_ticks = 8
+cooldown_ms = 6000.0

@@ -77,9 +77,9 @@ src/gpulab/
   types.py config.py clocks.py errors.py   # CPU-only contracts; no torch, no HTTP
   cli.py doctor.py
   runtime/    # workers and backends. torch is imported only in torch_backend.py, fixtures.py and doctor.py
-  serving/    # ledger, queueing, batching, policies, scheduler, service, api, api_schemas
+  serving/    # ledger, queueing, batching, policies, scheduler, service, api, api_schemas, controller, placement
   bench/      # trace, producer, clients, run (fake), live, matrix, accounting, report
-  observe/    # journal, manifest, derive, validate, telemetry
+  observe/    # journal, manifest, derive, validate, telemetry, package (pack and unpack result archives)
   profile/    # (P4) keys, runner, aggregate, store, select (mode ranking), evaluate (prediction error)
 configs/      # models.toml, local.toml, fake.toml, scenarios/, suites/, policies/
 docs/         # design.md, implementation_plan.md, environment.md, adr/, experiments/

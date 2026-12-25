@@ -1,0 +1,18 @@
+# Two physical GPUs with asymmetric residency (P6.3 placement comparison, E5): the critical MobileNet model is resident
+# on both devices, the background ResNet only on device 1 and the encoder only on device 0. A placement chosen by the
+# planner (gpulab placement) replaces the model lists; the rest of the file stays identical so runs compare like with like.
+schema_version = 1
+execution_kind = "real_cuda"
+mode = "streams"
+fixture_mode = "resident"
+model_registry = "configs/models.toml"
+worker_slots = 2
+max_outstanding = 512
+
+[[devices]]
+visible_index = 0
+models = ["mobilenet_v3_large", "encoder6"]
+
+[[devices]]
+visible_index = 1
+models = ["mobilenet_v3_large", "resnet50"]

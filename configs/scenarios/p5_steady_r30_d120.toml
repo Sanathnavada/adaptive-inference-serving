@@ -1,0 +1,22 @@
+# P5.3 calibration: 60% busy steady load, the P5.0 floor is 0.1% at this deadline.
+name = "p5_steady_r30_d120"
+duration_s = 25.0
+warmup_s = 5.0
+drain_timeout_s = 8.0
+repetitions = 2
+seed_base = 14400
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 30.0
+request_samples = 16
+deadline_ms = 120.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 4
+request_samples = 2

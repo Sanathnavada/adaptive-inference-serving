@@ -1,0 +1,44 @@
+# P5.3 phased load: 15, 36, 15 critical requests per second in 12 s phases, 150 ms deadline (the critical stream alone misses about 0.9% at 36 per second, P5.3 calibration; under 1% at 15). Closed-loop ResNet background. The best fixed cap is 8 in the quiet phases and 4 in the busy one.
+name = "p5_phased_r36_d150"
+duration_s = 36.0
+warmup_s = 4.0
+drain_timeout_s = 8.0
+repetitions = 5
+seed_base = 15000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 150.0
+phase_start_s = 0.0
+phase_end_s = 12.0
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 36.0
+request_samples = 16
+deadline_ms = 150.0
+phase_start_s = 12.0
+phase_end_s = 24.0
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 150.0
+phase_start_s = 24.0
+phase_end_s = 36.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 4
+request_samples = 2

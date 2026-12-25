@@ -1,0 +1,31 @@
+# P5.3 calibration of the fixed background cap: caps 2, 4 and 8 under the strict gate on three steady scenarios, two
+# calibration seeds (14400, 14401; disjoint from the floor, P5.1, P5.2 runs and the held-out 15000+). The result picks the
+# baseline cap per scenario by the rule in docs/experiments/p5_3_design.md, written before these runs.
+name = "p5_3_cal_caps"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_steady_r15_d80.toml", "configs/scenarios/p5_steady_r30_d120.toml", "configs/scenarios/p5_steady_r36_d150.toml"]
+repetitions = 2
+seed_base = 14400
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap2"
+
+[policies.control]
+cap = 2
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8

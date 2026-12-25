@@ -129,6 +129,7 @@ class ServerConfig:
 class DeviceConfig:
     visible_index: int
     models: list[str]
+    expected_uuid: str | None = None  # physical GPU this index must resolve to; a mismatch stops the worker at start
 
 
 @dataclasses.dataclass(frozen=True)
@@ -196,6 +197,9 @@ def validate_run_config(cfg: RunConfig) -> None:
     idx = [d.visible_index for d in cfg.devices]
     if len(set(idx)) != len(idx):
         raise ConfigError(f"config.devices: duplicate visible_index in {idx}")
+    uuids = [d.expected_uuid for d in cfg.devices if d.expected_uuid]
+    if len(set(uuids)) != len(uuids):
+        raise ConfigError("config.devices: two devices expect the same expected_uuid")
     if cfg.mode in {"serial", "contexts"} and cfg.worker_slots != 1:
         raise ConfigError(f"config.worker_slots must be 1 in {cfg.mode} mode (one credit per worker process in "
                           "contexts mode, one in flight per device in serial mode)")

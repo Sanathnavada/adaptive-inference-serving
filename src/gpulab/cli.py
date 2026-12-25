@@ -110,6 +110,14 @@ def main(argv: list[str] | None = None) -> int:
     report.add_argument("run_dir")
     report.add_argument("--real-only", action="store_true", help="refuse runs that are not real_cuda")
 
+    pack = sub.add_parser("pack", help="pack run directories into one checksummed .tar.gz (new file only)")
+    pack.add_argument("paths", nargs="+", help="run or suite directories under the current directory")
+    pack.add_argument("--out", required=True)
+
+    unpack = sub.add_parser("unpack", help="verify an archive from `pack` and extract it into a new empty directory")
+    unpack.add_argument("archive")
+    unpack.add_argument("--out", required=True)
+
     args = parser.parse_args(argv)
 
     if args.cmd == "doctor":
@@ -269,6 +277,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pace_rate_samples_per_s = {result['pace_rate_samples_per_s']}  "
               f"(range {result['range_samples_per_s'][0]} to {result['range_samples_per_s'][1]}, "
               f"seeds {result['seeds']}); details in {args.out}/calibration.json")
+        return 0
+
+    if args.cmd in {"pack", "unpack"}:
+        from gpulab.errors import ValidationError
+        from gpulab.observe.package import pack as pack_files, unpack as unpack_archive
+
+        try:
+            if args.cmd == "pack":
+                digests = pack_files([Path(p) for p in args.paths], Path(args.out))
+            else:
+                digests = unpack_archive(Path(args.archive), Path(args.out))
+        except ValidationError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        print(f"{len(digests)} files, checksums verified" if args.cmd == "unpack" else f"packed {len(digests)} files into {args.out}")
         return 0
 
     if args.cmd == "validate":

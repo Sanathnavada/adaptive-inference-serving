@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 from gpulab.bench.live import run_live
-from gpulab.config import TrafficConfig, load_run_config, load_scenario
+from gpulab.config import DeviceConfig, TrafficConfig, load_run_config, load_scenario
+from gpulab.errors import ConfigError, GpuLabError
 from gpulab.observe.validate import validate_run
 from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
 from gpulab.runtime.models import ModelRegistry
@@ -37,6 +38,28 @@ class LiveFakeTest(unittest.TestCase):
         self.assertEqual(a["succeeded"], a["offered"])
         self.assertEqual(s["quality"]["arrivals_delivered"], s["quality"]["arrivals_planned"])
         self.assertEqual(s["execution_kind"], "cpu_fake")
+
+    def with_uuids(self, uuids):
+        devices = [DeviceConfig(d.visible_index, d.models, u) for d, u in zip(self.cfg.devices, uuids)]
+        return dataclasses.replace(self.cfg, devices=devices)
+
+    def test_a_device_that_resolves_to_the_wrong_gpu_stops_the_run_before_any_request(self):
+        cfg = self.with_uuids(["fake-gpu-1", None])  # device index 0 will report fake-gpu-0
+        with self.assertRaisesRegex(GpuLabError, "device_mismatch"):
+            run_live(cfg, self.sc, self.reg, 1, self.tmp / "bad", PolicyConfig("uncontrolled"))
+
+    def test_matching_expected_uuids_run_normally_and_the_run_records_both_devices(self):
+        cfg = self.with_uuids(["fake-gpu-0", "fake-gpu-1"])
+        s = run_live(cfg, self.sc, self.reg, 1, self.tmp / "ok", PolicyConfig("least_work"))
+        self.assertEqual(validate_run(self.tmp / "ok"), [])
+        self.assertEqual(s["classes"]["all"]["succeeded"], s["classes"]["all"]["offered"])
+        manifest = json.loads((self.tmp / "ok/manifest.json").read_text())
+        self.assertEqual(len(manifest["devices"]), 2)
+
+    def test_two_devices_expecting_the_same_gpu_is_a_config_error(self):
+        from gpulab.config import validate_run_config
+        with self.assertRaisesRegex(ConfigError, "same expected_uuid"):
+            validate_run_config(self.with_uuids(["fake-gpu-0", "fake-gpu-0"]))
 
     def test_a_scenario_with_only_closed_loop_streams_runs_for_its_full_duration(self):
         sc = dataclasses.replace(self.sc, duration_s=2.5, warmup_s=0.5, traffic=[

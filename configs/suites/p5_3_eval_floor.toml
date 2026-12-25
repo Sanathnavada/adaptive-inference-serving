@@ -1,0 +1,12 @@
+# P5.3 held-out floor of the phased scenario: the critical stream alone, seeds 15000 to 15004.
+name = "p5_3_eval_floor"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_phased_r36_d150_floor.toml"]
+repetitions = 5
+seed_base = 15000
+cooldown_s = 4.0
+
+[[policies]]
+name = "static_gate"
+label = "critical-only"

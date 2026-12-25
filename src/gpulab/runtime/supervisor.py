@@ -9,6 +9,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from gpulab.errors import WorkerStartError
 from gpulab.runtime.transport import (COMPLETE, ERROR, EVENTS, EXECUTE, HEARTBEAT, READY, STOP, STOPPED, BoundedOutbox,
                                       envelope, validate_envelope)
 from gpulab.runtime.worker import WorkerProcessSpec, worker_main
@@ -100,7 +101,7 @@ class Supervisor:
             time.sleep(0.01)
         if h.state != "READY":
             errs = [m["payload"] for m in seen if m["kind"] == ERROR]
-            raise RuntimeError(f"worker failed to start: {errs or h.state}")
+            raise WorkerStartError(f"worker failed to start: {errs or h.state}")
         return seen
 
     def _reader(self, h: WorkerHandle) -> None:

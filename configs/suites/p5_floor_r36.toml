@@ -1,0 +1,11 @@
+# P5.3 floor at 36 requests per second (the critical stream alone), three calibration seeds.
+name = "p5_floor_r36"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_floor_r36.toml"]
+repetitions = 3
+seed_base = 14410
+cooldown_s = 4.0
+
+[[policies]]
+name = "static_gate"
