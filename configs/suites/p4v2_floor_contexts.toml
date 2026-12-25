@@ -1,0 +1,11 @@
+# P4 v2 floor (contexts): the critical stream alone on the held-out seeds 13000+, the lowest miss rate any policy can reach.
+name = "p4v2_floor_contexts"
+config = "configs/local_contexts.toml"
+expect_mode = "contexts"
+scenarios = ["configs/scenarios/p4_units2_critical_only.toml"]
+repetitions = 5
+seed_base = 13000
+cooldown_s = 4.0
+
+[[policies]]
+name = "static_gate"

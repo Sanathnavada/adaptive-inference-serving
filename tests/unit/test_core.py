@@ -119,6 +119,31 @@ name = "interference"
             with self.assertRaisesRegex(ConfigError, "distinct"):
                 load_suite(path)
 
+    def test_suite_guards_catch_a_wrong_mode_or_background_cap(self):
+        root = Path(__file__).resolve().parents[2]
+        def suite(config: str, guards: str) -> str:
+            return (f'name = "g"\nconfig = "{root / config}"\n{guards}scenarios = ["s.toml"]\n'
+                    '[[policies]]\nname = "static_gate"\n')
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "s.toml"
+            path.write_text(suite("configs/local_resident.toml", 'expect_mode = "contexts"\n'))
+            with self.assertRaisesRegex(ConfigError, "expects mode 'contexts'"):
+                load_suite(path)
+            path.write_text(suite("configs/local_contexts_bgcap4.toml", 'expect_background_max_samples = 2\n'))
+            with self.assertRaisesRegex(ConfigError, "background batch cap of 2"):
+                load_suite(path)
+            path.write_text(suite("configs/local_contexts_bgcap2.toml",
+                                  'expect_mode = "contexts"\nexpect_background_max_samples = 2\n'))
+            self.assertEqual(load_suite(path).expect_mode, "contexts")
+
+    def test_shipped_p4v2_suites_run_the_mode_and_cap_their_names_say(self):
+        root = Path(__file__).resolve().parents[2]
+        suites = sorted((root / "configs/suites").glob("p4v2_*.toml"))
+        self.assertGreaterEqual(len(suites), 10)
+        for path in suites:
+            suite = load_suite(path)
+            self.assertEqual(suite.expect_mode, "contexts" if "contexts" in path.stem else "streams", path.stem)
+
     def test_shipped_evaluation_suites_load(self):
         root = Path(__file__).resolve().parents[2]
         for name in ("p4_eval_streams", "p4_eval_streams_bgcap4", "p4_eval_contexts", "p4_eval_contexts_bgcap4"):

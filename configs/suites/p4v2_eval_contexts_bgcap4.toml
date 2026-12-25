@@ -1,6 +1,8 @@
 # P4 v2 held-out reference (contexts): the tuned static gate with background batch 4 on the held-out seeds 13000+.
 name = "p4v2_eval_contexts_bgcap4"
 config = "configs/local_contexts_bgcap4.toml"
+expect_mode = "contexts"
+expect_background_max_samples = 4
 scenarios = ["configs/scenarios/p4_units2.toml"]
 repetitions = 5
 seed_base = 13000

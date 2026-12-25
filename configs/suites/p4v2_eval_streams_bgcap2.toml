@@ -1,6 +1,8 @@
 # P4 v2 held-out control at matched background work (streams): the static gate with background batch 2, run after the held-out result showed the queue-aware rule keeps less background work than batch 4 on the held-out seeds 13000+.
 name = "p4v2_eval_streams_bgcap2"
 config = "configs/local_resident_bgcap2.toml"
+expect_mode = "streams"
+expect_background_max_samples = 2
 scenarios = ["configs/scenarios/p4_units2.toml"]
 repetitions = 5
 seed_base = 13000

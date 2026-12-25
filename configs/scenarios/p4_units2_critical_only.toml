@@ -1,0 +1,16 @@
+# The p4_units2 critical stream alone: the same seeded arrivals (each stream has its own random generator), no background
+# work. Its miss rate is the floor no background policy can go below.
+name = "p4_units2_critical_only"
+duration_s = 25.0
+warmup_s = 5.0
+drain_timeout_s = 8.0
+repetitions = 5
+seed_base = 11000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 50.0

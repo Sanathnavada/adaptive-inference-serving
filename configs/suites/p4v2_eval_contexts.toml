@@ -2,7 +2,8 @@
 # interference rule and the queue-aware rule at the budget the calibration rule chose, both on the v2 profile store so
 # only the queue-awareness differs. The tuned static gate with background batch 4 is p4v2_eval_contexts_bgcap4.toml.
 name = "p4v2_eval_contexts"
-config = "configs/local_resident.toml"
+config = "configs/local_contexts.toml"
+expect_mode = "contexts"
 scenarios = ["configs/scenarios/p4_units2.toml"]
 repetitions = 5
 seed_base = 13000

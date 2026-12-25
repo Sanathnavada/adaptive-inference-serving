@@ -1,0 +1,17 @@
+# Same as local_contexts.toml with the background batch cap fixed at 2 samples (a stricter static baseline).
+# One worker process per model (ADR 002). Resident input keeps host copies out of the comparison.
+schema_version = 1
+execution_kind = "real_cuda"
+mode = "contexts"
+fixture_mode = "resident"
+model_registry = "configs/models.toml"
+worker_slots = 1
+max_outstanding = 512
+
+[[devices]]
+visible_index = 0
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]
+
+[batching.background]
+max_samples = 2
+wait_ms = 5.0

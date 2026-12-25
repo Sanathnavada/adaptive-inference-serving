@@ -309,6 +309,8 @@ class SuiteConfig:
     repetitions: int = 3
     seed_base: int = 0
     cooldown_s: float = 3.0
+    expect_mode: str | None = None  # the run config's execution mode; a mismatch is a config error
+    expect_background_max_samples: int | None = None  # the run config's background batch cap
 
 
 def load_suite(path: str | Path) -> SuiteConfig:
@@ -331,6 +333,15 @@ def load_suite(path: str | Path) -> SuiteConfig:
     names = [p.label or p.name for p in suite.policies]
     if len(set(names)) != len(names):
         raise ConfigError(f"suite: policy entries need distinct names or labels, got {names}")
+    if suite.expect_mode is not None or suite.expect_background_max_samples is not None:
+        run_config = load_run_config(suite.config)
+        if suite.expect_mode is not None and run_config.mode != suite.expect_mode:
+            raise ConfigError(f"suite {suite.name}: expects mode {suite.expect_mode!r} but {suite.config} runs "
+                              f"{run_config.mode!r}")
+        cap = run_config.batching.background.max_samples
+        if suite.expect_background_max_samples is not None and cap != suite.expect_background_max_samples:
+            raise ConfigError(f"suite {suite.name}: expects a background batch cap of "
+                              f"{suite.expect_background_max_samples} but {suite.config} sets {cap}")
     return suite
 
 

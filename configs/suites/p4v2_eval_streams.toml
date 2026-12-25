@@ -3,6 +3,7 @@
 # only the queue-awareness differs. The tuned static gate with background batch 4 is p4v2_eval_streams_bgcap4.toml.
 name = "p4v2_eval_streams"
 config = "configs/local_resident.toml"
+expect_mode = "streams"
 scenarios = ["configs/scenarios/p4_units2.toml"]
 repetitions = 5
 seed_base = 13000
