@@ -88,6 +88,51 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(r.status_code, 503, r.text)
             self.assertTrue(r.json()["retryable"])
 
+    def wait_for(self, predicate, seconds=30):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if predicate():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_a_killed_worker_is_restarted_when_the_config_allows_it_and_serves_again(self):
+        c = self.client(worker_restart_max=1, worker_restart_backoff_ms=100.0)
+        svc = c.app.state.svc
+        first = svc.sup.workers[0]  # device 0, the only host of encoder6
+        first.process.kill()
+        self.assertTrue(self.wait_for(lambda: c.get("/ready").status_code != 200), "the failure was never noticed")
+        r = c.post("/v1/infer", json=body(model_id="encoder6"))
+        self.assertEqual(r.status_code, 503, r.text)  # typed and retryable while the only host is down
+        self.assertTrue(self.wait_for(lambda: c.get("/ready").status_code == 200), "the worker did not come back")
+        r = c.post("/v1/infer", json=body(model_id="encoder6", samples=2))
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "succeeded"), r.text)
+        stats = c.get("/v1/status").json()["stats"]
+        self.assertEqual((stats["worker_failures"], stats["worker_restarts"]), (1, 1))
+        new = svc.sup.workers[len(svc.sup.workers) - 1]
+        self.assertEqual((new.generation, first.retired, new.state), (first.generation + 1, True, "READY"))
+        self.assertEqual(new.device_uuid, first.device_uuid)  # the same physical device
+
+    def test_restarts_are_bounded_and_the_exhaustion_is_visible(self):
+        c = self.client(worker_restart_max=1, worker_restart_backoff_ms=50.0)
+        svc = c.app.state.svc
+        svc.sup.workers[0].process.kill()
+        self.assertTrue(self.wait_for(lambda: svc.worker_restarts == 1 and c.get("/ready").status_code == 200))
+        svc.sup.workers[len(svc.sup.workers) - 1].process.kill()  # the restarted incarnation dies too
+        self.assertTrue(self.wait_for(lambda: c.get("/ready").status_code != 200))
+        time.sleep(1.0)  # a restart would have happened within this
+        self.assertEqual((svc.worker_restarts, c.get("/ready").status_code), (1, 503))
+        r = c.post("/v1/infer", json=body(model_id="encoder6"))
+        self.assertEqual(r.status_code, 503)
+
+    def test_without_the_restart_option_a_dead_worker_stays_down(self):
+        c = self.client()  # worker_restart_max defaults to 0
+        svc = c.app.state.svc
+        svc.sup.workers[0].process.kill()
+        self.assertTrue(self.wait_for(lambda: c.get("/ready").status_code != 200))
+        time.sleep(1.0)
+        self.assertEqual((svc.worker_restarts, len(svc.sup.workers)), (0, 2))
+
     def test_finished_rows_are_released_and_ids_can_be_reused(self):
         c = self.client()
         for _ in range(5):

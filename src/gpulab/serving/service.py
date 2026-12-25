@@ -69,6 +69,13 @@ class InferenceService:
         self._futures: dict[str, Future] = {}
         self._burned: set[int] = set()  # worker ids that finished burn-in
         self._route: dict[tuple[str, int], WorkerHandle] = {}  # (device uuid, slot id) -> worker serving that slot
+        self._uuid_of_index: dict[int, str] = {}  # visible_index -> the physical GPU it resolved to at start
+        self._restarts_used: dict[tuple[int, tuple[int, ...]], int] = {}  # (visible_index, slot ids) -> restarts so far
+        self._restart_due: dict[int, int] = {}  # failed worker id -> time the restart may begin
+        self._recovering: dict[int, int] = {}  # restarted worker id -> deadline for READY
+        self._handled_down: set[int] = set()  # worker ids whose failure was already acted on
+        self._ready_timeout_s = 240.0
+        self.worker_restarts = 0
         self._thread: threading.Thread | None = None
         self.origin_ns = 0
         self.devices: dict[str, dict] = {}
@@ -92,6 +99,7 @@ class InferenceService:
     # ---- lifecycle ----
     def start(self, ready_timeout_s: float = 240) -> None:
         self.origin_ns = _NOW()
+        self._ready_timeout_s = ready_timeout_s
         srv = self.cfg.server
         self.journal = Journal(self._out / "events.jsonl", self.run_id,
                                segment_bytes=srv.journal_segment_mib << 20 if self._serve_mode else None,
@@ -137,6 +145,7 @@ class InferenceService:
                 self.journal.close()
                 raise GpuLabError(f"workers of device {d.visible_index} reported different GPUs: {sorted(uuids)}")
             uuid = uuids.pop()
+            self._uuid_of_index[d.visible_index] = uuid
             self.devices[uuid] = {
                 "visible_index": d.visible_index, "models": d.models, "mode": self.cfg.mode, "workers": len(handles),
                 "weight_hashes": {k: v for h in handles for k, v in h.ready_info["residency"].items()},
@@ -284,7 +293,8 @@ class InferenceService:
                     "stats": {"dispatched_batches": self.sched.stats.dispatched_batches,
                               "ipc_full": self.sched.stats.ipc_full,
                               "ignored_completions": self.sched.stats.ignored_completions,
-                              "worker_failures": self.sched.stats.worker_failures}})
+                              "worker_failures": self.sched.stats.worker_failures,
+                              "worker_restarts": self.worker_restarts}})
                 continue
             if kind == "cancel":
                 self.sched.cancel(a, now)
@@ -306,7 +316,9 @@ class InferenceService:
                 h.future.set_exception(exc)
 
     def _drain_workers(self, now: int) -> None:
-        for h in self.sup.workers.values():
+        for h in list(self.sup.workers.values()):
+            if h.retired:
+                continue
             for msg in h.poll_events(256):
                 kind, p = msg["kind"], msg["payload"]
                 if kind == "ACK" and "burned_iterations" in p:
@@ -316,10 +328,63 @@ class InferenceService:
                 elif kind == ERROR:
                     if msg["batch_id"] and not p.get("fatal"):
                         self.sched.on_batch_error(msg["batch_id"], p.get("code", "error"), now, p.get("message", ""))
-                    elif p.get("fatal") and h.device_uuid:
-                        self.sched.on_worker_failure(h.device_uuid, now, p.get("code", "fatal"), h.spec.slot_ids)
-            if h.device_uuid and h.state == "UNHEALTHY":
-                self.sched.on_worker_failure(h.device_uuid, now, "worker_unhealthy", h.spec.slot_ids)
+                    elif p.get("fatal"):
+                        self._worker_down(h, now, p.get("code", "fatal"))
+            if h.state == "UNHEALTHY":
+                self._worker_down(h, now, "worker_unhealthy")
             elif h.state == "READY" and h.last_heartbeat_ns is not None and h.device_uuid:
                 if _NOW() - h.last_heartbeat_ns > self.cfg.worker_timeout_ms * 1_000_000:
-                    self.sched.on_worker_failure(h.device_uuid, now, "heartbeat_timeout", h.spec.slot_ids)
+                    self._worker_down(h, now, "heartbeat_timeout")
+            if h.worker_id in self._recovering:
+                self._check_recovery(h, now)
+        for worker_id, due in list(self._restart_due.items()):
+            if now >= due:
+                del self._restart_due[worker_id]
+                self._restart_worker(self.sup.workers[worker_id], now)
+
+    def _worker_down(self, h: WorkerHandle, now: int, reason: str) -> None:
+        """A worker failed: fail what it owned, stop routing to it, and schedule a restart if the config allows one."""
+        if h.worker_id in self._handled_down:
+            return
+        self._handled_down.add(h.worker_id)
+        self._recovering.pop(h.worker_id, None)
+        uuid = self._uuid_of_index.get(h.spec.visible_index)
+        if uuid is not None:
+            self.sched.on_worker_failure(uuid, now, reason, h.spec.slot_ids)
+        lineage = (h.spec.visible_index, h.spec.slot_ids)
+        used = self._restarts_used.get(lineage, 0)
+        if self.cfg.worker_restart_max == 0:
+            return
+        if used >= self.cfg.worker_restart_max:
+            self.journal.append("worker_restart_exhausted", now, data={
+                "device": uuid, "slots": list(h.spec.slot_ids), "restarts": used, "reason": reason})
+            return
+        self._restarts_used[lineage] = used + 1
+        self._restart_due[h.worker_id] = now + round(self.cfg.worker_restart_backoff_ms * 1_000_000)
+
+    def _restart_worker(self, failed: WorkerHandle, now: int) -> None:
+        new = self.sup.restart(failed)
+        new.wakeup = self._kick.set
+        self.worker_restarts += 1
+        self._recovering[new.worker_id] = now + round(self._ready_timeout_s * 1e9)
+        uuid = self._uuid_of_index[new.spec.visible_index]
+        for sid in new.spec.slot_ids:
+            self._route[(uuid, sid)] = new
+        self.journal.append("worker_restart", now, data={
+            "device": uuid, "slots": list(new.spec.slot_ids), "generation": new.generation,
+            "attempt": self._restarts_used[(new.spec.visible_index, new.spec.slot_ids)]})
+
+    def _check_recovery(self, h: WorkerHandle, now: int) -> None:
+        """A restarted worker either reaches READY on the same physical GPU (route to it again) or is declared failed."""
+        if h.state == "READY":
+            uuid = self._uuid_of_index[h.spec.visible_index]
+            del self._recovering[h.worker_id]
+            if h.device_uuid != uuid:
+                self.journal.append("worker_restart_mismatch", now, data={"expected": uuid, "got": h.device_uuid})
+                h.state = "UNHEALTHY"
+                self._worker_down(h, now, "device_changed")
+                return
+            self.sched.on_worker_recovered(uuid, h.spec.slot_ids, h.generation, now)
+        elif now > self._recovering[h.worker_id]:
+            h.state = "UNHEALTHY"
+            self._worker_down(h, now, "restart_timeout")

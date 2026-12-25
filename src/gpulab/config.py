@@ -178,6 +178,8 @@ class RunConfig:
     memory_reserve_min_bytes: int = 268435456
     worker_heartbeat_ms: int = 2000
     worker_timeout_ms: int = 10000
+    worker_restart_max: int = 0  # restarts allowed per worker over a run; 0 (the default) leaves a failed worker down
+    worker_restart_backoff_ms: float = 500.0  # wait between a failure and the restart
     max_outstanding: int = 512
     max_queue_per_key: int = 256
     max_request_bytes: int = 16777216
@@ -212,6 +214,8 @@ def validate_run_config(cfg: RunConfig) -> None:
         raise ConfigError("config.server.host must be loopback: the service has no authentication or TLS")
     if cfg.worker_slots < 1:
         raise ConfigError("config.worker_slots must be >= 1")
+    if not 0 <= cfg.worker_restart_max <= 10 or cfg.worker_restart_backoff_ms < 0:
+        raise ConfigError("config.worker_restart_max must be within 0 and 10 and worker_restart_backoff_ms >= 0")
     if not 0 <= cfg.memory_reserve_fraction < 1:
         raise ConfigError("config.memory_reserve_fraction must be in [0, 1)")
     for name in ("max_outstanding", "max_queue_per_key", "max_request_bytes", "queue_max_residence_ms"):

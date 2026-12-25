@@ -297,6 +297,42 @@ class SchedulerTest(unittest.TestCase):
         h.s.on_worker_failure("gpuA", 8, "worker_unhealthy", (1,))
         self.assertFalse(h.s.devices["gpuA"].healthy)
 
+    def test_a_recovered_worker_serves_again_under_a_new_generation_and_the_old_one_is_ignored(self):
+        h = Harness("uncontrolled", devices=(("gpuA", ["resnet50"]),))
+        h.add("a", samples=2)
+        h.s.dispatch(0)
+        dead_batch = h.sent[0]
+        h.s.on_worker_failure("gpuA", 5, "worker_unhealthy")
+        h.s.on_worker_recovered("gpuA", (0, 1), 2, 10)
+        self.assertTrue(h.s.devices["gpuA"].healthy)
+        h.add("b", samples=2, now=11)
+        self.assertEqual(h.s.dispatch(11), 1)
+        self.assertEqual(h.sent[1].slot.generation, 2)  # new work carries the new generation
+        h.finish(dead_batch, 12)  # a late message from the dead process
+        self.assertEqual((h.s.stats.ignored_completions, h.ledger.get("b").state.value), (1, "dispatched"))
+        h.finish(h.sent[1], 13)
+        self.assertEqual(h.ledger.get("b").state.value, "succeeded")
+
+    def test_in_contexts_mode_only_the_restarted_slot_changes_generation(self):
+        h = Harness("uncontrolled", devices=(("gpuA", ["resnet50", "mobilenet_v3_large"]),), contexts=True)
+        h.s.on_worker_failure("gpuA", 5, "worker_unhealthy", (0,))
+        h.s.on_worker_recovered("gpuA", (0,), 2, 8)
+        h.add("bg", samples=1, model="resnet50", cls="background")
+        h.add("crit", samples=1, model="mobilenet_v3_large")
+        self.assertEqual(h.s.dispatch(9), 2)
+        gens = {b.model.model_id: b.slot.generation for b in h.sent}
+        self.assertEqual(gens, {"resnet50": 2, "mobilenet_v3_large": 1})  # the neighbour process is untouched
+
+    def test_recovery_is_refused_for_a_healthy_slot_or_a_generation_that_does_not_advance(self):
+        h = Harness("uncontrolled", devices=(("gpuA", ["resnet50"]),))
+        with self.assertRaisesRegex(ValueError, "not a failed, idle slot"):
+            h.s.on_worker_recovered("gpuA", (0,), 2, 1)
+        h.s.on_worker_failure("gpuA", 5, "worker_unhealthy")
+        with self.assertRaisesRegex(ValueError, "does not advance"):
+            h.s.on_worker_recovered("gpuA", (0, 1), 1, 6)
+        with self.assertRaisesRegex(ValueError, "unknown device"):
+            h.s.on_worker_recovered("nope", (0,), 2, 6)
+
     def test_slot_models_must_match_slot_count(self):
         h = Harness("uncontrolled")
         with self.assertRaises(ValueError):

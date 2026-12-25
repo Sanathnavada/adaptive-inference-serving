@@ -31,6 +31,7 @@ class _Slot:
     dispatch_ns: int | None = None
     bound_model: str | None = None
     healthy: bool = True
+    generation: int = 1  # the worker incarnation serving this slot; a restart raises it
 
     def release(self) -> None:
         self.busy, self.batch, self.dispatch_ns = False, None, None
@@ -91,7 +92,7 @@ class Scheduler:
         if slot_models is not None and len(slot_models) != slots:
             raise ValueError(f"slot_models has {len(slot_models)} entries for {slots} slots")
         self.devices[uuid] = _Device(uuid, generation, len(self.devices), frozenset(ready_models),
-                                     [_Slot(bound_model=None if slot_models is None else slot_models[i])
+                                     [_Slot(bound_model=None if slot_models is None else slot_models[i], generation=generation)
                                       for i in range(slots)])
 
     def _device_has_model(self, model_id: str) -> bool:
@@ -145,7 +146,8 @@ class Scheduler:
     def on_completion(self, comp: Completion, now: int) -> None:
         rec = self._inflight.get(comp.batch_id)
         dev = self.devices.get(comp.slot.device_uuid)
-        if rec is None or dev is None or comp.slot.generation != dev.generation or rec[0] is not dev:
+        slot = dev.slots[comp.slot.slot_id] if dev is not None and 0 <= comp.slot.slot_id < len(dev.slots) else None
+        if rec is None or slot is None or comp.slot.generation != slot.generation or rec[0] is not dev:
             self.stats.ignored_completions += 1  # stale generation, duplicate, or unknown batch
             self.ledger.sink and self.ledger.sink.append(
                 "ignored_completion", now, [], batch_id=comp.batch_id,
@@ -202,6 +204,23 @@ class Scheduler:
                 res = Result(req.request_id, "failed", error_code="worker_failed")
                 self.ledger.complete(res, now)
                 self._notify(req.request_id, res)
+
+    def on_worker_recovered(self, uuid: str, slot_ids: tuple[int, ...], generation: int, now: int) -> None:
+        """A restarted worker is READY: route to its slots again under its new generation. Completions that still carry
+        an older generation are ignored and journaled, so a late message from the dead process cannot free a credit."""
+        dev = self.devices.get(uuid)
+        if dev is None:
+            raise ValueError(f"unknown device {uuid}")
+        for i in slot_ids:
+            slot = dev.slots[i]
+            if slot.healthy or slot.busy:
+                raise ValueError(f"slot {i} of {uuid} is not a failed, idle slot")
+            if generation <= slot.generation:
+                raise ValueError(f"generation {generation} does not advance slot {i} (now {slot.generation})")
+        for i in slot_ids:
+            dev.slots[i].healthy, dev.slots[i].generation = True, generation
+        self.ledger.sink and self.ledger.sink.append("worker_recovered", now, [], data={
+            "device": uuid, "slots": list(slot_ids), "generation": generation})
 
     # ---- time ----
     def on_tick(self, now: int) -> None:
@@ -291,7 +310,7 @@ class Scheduler:
         head = items[0].request
         batch = Batch(f"b-{n}", f"d-{n}", head.model, tuple(self.registry.get_spec(p.model_id).supported_shapes[0]),
                       tuple(i.request for i in items), tuple(offs), p.total_samples,
-                      SlotKey(dev.uuid, dev.generation, action.slot_id), p.earliest_deadline_ns, now)
+                      SlotKey(dev.uuid, dev.slots[action.slot_id].generation, action.slot_id), p.earliest_deadline_ns, now)
         if not self._send(batch):  # nothing has changed yet: the requests stay queued
             self.stats.ipc_full += 1
             self._batch_no -= 1

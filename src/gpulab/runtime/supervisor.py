@@ -3,6 +3,7 @@
 Each worker has one reader thread (pipe -> bounded inbox) and one sender thread (bounded outbox -> pipe), so the
 scheduler never blocks on IPC. A message from an old generation is counted and dropped, never delivered."""
 
+import dataclasses
 import multiprocessing as mp
 import queue
 import threading
@@ -33,6 +34,7 @@ class WorkerHandle:
     dropped_stale: int = 0
     malformed: int = 0
     wakeup: object | None = None  # called from the reader thread after each event is queued
+    retired: bool = False  # replaced by a restart: its state no longer matters to anyone
     _next_cmd: int = 1
     _threads: list = field(default_factory=list)
     _eof: threading.Event = field(default_factory=threading.Event)
@@ -156,6 +158,13 @@ class Supervisor:
             t.join(2)
         h.state = "STOPPED" if outcome == "clean" else "UNHEALTHY"
         return outcome
+
+    def restart(self, h: WorkerHandle, grace_s: float = 0.5) -> WorkerHandle:
+        """Retire a failed worker (killing it if it is still running) and start a new process on the same device index
+        and slots with the next generation. The new handle is STARTING: the caller waits for READY."""
+        h.retired = True
+        self.stop(h, grace_s)
+        return self.start(dataclasses.replace(h.spec, generation=h.spec.generation + 1))
 
     def stop_all(self, grace_s: float = 10.0) -> dict[int, str]:
         return {i: self.stop(h, grace_s) for i, h in self.workers.items()}
