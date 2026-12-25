@@ -23,8 +23,10 @@ class Arrival:
     phase: int  # index of the traffic stream that produced it
 
 
-def _stream_offsets(distribution: str, rate: float, start_s: float, end_s: float, rng: random.Random) -> list[int]:
-    """Absolute offsets in ns within [start, end). Periodic uses k/rate so it never drifts."""
+def _stream_offsets(distribution: str, rate: float, start_s: float, end_s: float, rng: random.Random,
+                    cv: float = 1.0) -> list[int]:
+    """Absolute offsets in ns within [start, end). Periodic uses k/rate so it never drifts. Gamma gaps keep the mean 1/rate
+    and set the spread by `cv` (shape 1/cv^2, scale cv^2/rate)."""
     out: list[int] = []
     if distribution == "periodic":
         k = 0
@@ -34,7 +36,7 @@ def _stream_offsets(distribution: str, rate: float, start_s: float, end_s: float
     else:
         t = start_s
         while True:
-            t += rng.expovariate(rate)
+            t += rng.gammavariate(1.0 / (cv * cv), cv * cv / rate) if distribution == "gamma" else rng.expovariate(rate)
             if t >= end_s:
                 break
             out.append(round(t * NS))
@@ -50,7 +52,7 @@ def generate_trace(scenario: ScenarioConfig, seed: int) -> tuple[Arrival, ...]:
             continue  # offered live on completions, not scheduled; the stream index is kept so other streams do not shift
         rng = random.Random(f"{seed}:{i}")
         end = scenario.duration_s if t.phase_end_s is None else t.phase_end_s
-        for k, off in enumerate(_stream_offsets(t.distribution, t.rate_per_s, t.phase_start_s, end, rng)):
+        for k, off in enumerate(_stream_offsets(t.distribution, t.rate_per_s, t.phase_start_s, end, rng, t.cv)):
             raw.append((off, i, k, t))
     raw.sort(key=lambda r: (r[0], r[1], r[2]))
     return tuple(

@@ -1,0 +1,12 @@
+# P5.0 floor calibration (contexts): a small check that the floor does not depend on the mode. Calibration seeds 14000+ are disjoint from profiling (9000+), the P4
+# evaluations (11000+ to 13000+) and the later P5 held-out seeds (15000+).
+name = "p5_floor_contexts"
+config = "configs/local_contexts.toml"
+expect_mode = "contexts"
+scenarios = ["configs/scenarios/p5_floor_r15.toml", "configs/scenarios/p5_floor_r30.toml"]
+repetitions = 3
+seed_base = 14000
+cooldown_s = 3.0
+
+[[policies]]
+name = "static_gate"

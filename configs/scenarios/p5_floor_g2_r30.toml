@@ -1,0 +1,18 @@
+# P5.0 floor calibration: the critical MobileNet stream alone, bursty (gamma gaps, coefficient of variation 2) at 30 requests per second. No background work, so the miss rate at any
+# deadline is the floor no background policy can go below; the deadline here is a placeholder, the report recomputes the
+# floor for every deadline from the recorded latencies.
+name = "p5_floor_g2_r30"
+duration_s = 25.0
+warmup_s = 5.0
+drain_timeout_s = 8.0
+repetitions = 3
+seed_base = 14000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "gamma"
+cv = 2.0
+rate_per_s = 30.0
+request_samples = 16
+deadline_ms = 50.0

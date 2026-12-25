@@ -228,7 +228,7 @@ def load_run_config(path: str | Path) -> RunConfig:
 class TrafficConfig:
     model_id: str
     traffic_class: Literal["critical", "background"]
-    distribution: Literal["poisson", "periodic"] = "poisson"
+    distribution: Literal["poisson", "periodic", "gamma"] = "poisson"
     rate_per_s: float = 0.0  # unused by closed-loop streams
     request_samples: int = 1
     deadline_ms: float | None = None
@@ -237,6 +237,7 @@ class TrafficConfig:
     fixture_seed: int = 0
     closed_loop: bool = False  # background only: keep `in_flight` requests outstanding, offer the next on completion
     in_flight: int = 1
+    cv: float = 1.0  # gamma only: coefficient of variation of the gaps (1 is Poisson, above 1 is burstier); the mean rate is rate_per_s
 
 
 @dataclasses.dataclass(frozen=True)
@@ -266,6 +267,10 @@ def validate_scenario(sc: ScenarioConfig) -> None:
             raise ConfigError(f"{where}: rate_per_s must be > 0")
         if t.request_samples < 1:
             raise ConfigError(f"{where}: request_samples must be >= 1")
+        if t.distribution == "gamma" and t.cv <= 0:
+            raise ConfigError(f"{where}: cv must be > 0 for gamma arrivals")
+        if t.distribution != "gamma" and t.cv != 1.0:
+            raise ConfigError(f"{where}: cv applies only to the gamma distribution")
         end = sc.duration_s if t.phase_end_s is None else t.phase_end_s
         if not 0 <= t.phase_start_s < end <= sc.duration_s:
             raise ConfigError(f"{where}: need 0 <= phase_start_s < phase_end_s <= duration_s")

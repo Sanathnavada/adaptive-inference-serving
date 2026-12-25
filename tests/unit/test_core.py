@@ -119,6 +119,15 @@ name = "interference"
             with self.assertRaisesRegex(ConfigError, "distinct"):
                 load_suite(path)
 
+    def test_gamma_arrivals_need_a_positive_cv_and_other_distributions_reject_one(self):
+        from gpulab.config import TrafficConfig
+        crit = TrafficConfig("m", "critical", "gamma", 10.0, 1, 50.0)
+        validate_scenario(ScenarioConfig("s", 10.0, [dataclasses.replace(crit, cv=2.0)]))
+        for bad, why in ((dataclasses.replace(crit, cv=0.0), "cv must be > 0"),
+                         (dataclasses.replace(crit, distribution="poisson", cv=2.0), "only to the gamma")):
+            with self.assertRaisesRegex(ConfigError, why):
+                validate_scenario(ScenarioConfig("s", 10.0, [bad]))
+
     def test_suite_guards_catch_a_wrong_mode_or_background_cap(self):
         root = Path(__file__).resolve().parents[2]
         def suite(config: str, guards: str) -> str:

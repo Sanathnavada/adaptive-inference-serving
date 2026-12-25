@@ -36,6 +36,20 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(len(tr), 80)
         self.assertEqual(tr[79].offset_ns, round(79 / 8 * NS))
 
+    def test_gamma_keeps_the_mean_rate_and_sets_the_spread(self):
+        import statistics
+        base = scenario()
+        for cv in (0.5, 1.0, 2.0, 3.0):
+            sc = dataclasses.replace(base, duration_s=2000.0,
+                                     traffic=[dataclasses.replace(base.traffic[0], distribution="gamma", rate_per_s=20.0, cv=cv)])
+            offsets = [a.offset_ns for a in generate_trace(sc, 4)]
+            gaps = [(b - a) / NS for a, b in zip(offsets, offsets[1:])]
+            self.assertAlmostEqual(len(offsets) / 2000.0, 20.0, delta=1.0, msg=f"cv {cv}")
+            self.assertAlmostEqual(statistics.pstdev(gaps) / statistics.mean(gaps), cv, delta=0.15 * cv, msg=f"cv {cv}")
+        a = generate_trace(dataclasses.replace(base, traffic=[dataclasses.replace(base.traffic[0], distribution="gamma", cv=2.0)]), 9)
+        b = generate_trace(dataclasses.replace(base, traffic=[dataclasses.replace(base.traffic[0], distribution="gamma", cv=2.0)]), 9)
+        self.assertEqual(a, b)
+
     def test_phase_boundaries_and_stream_independence(self):
         base = scenario()
         phased = dataclasses.replace(base.traffic[0], phase_start_s=2.0, phase_end_s=4.0)
