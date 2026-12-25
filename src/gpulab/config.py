@@ -290,9 +290,55 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class ControlConfig:
+    """Settings of the `controlled_gate` and `adaptive` policies (design 8). Only the first four apply to
+    `controlled_gate`; the rest drive the `adaptive` control loop."""
+    cap_ladder: tuple[int, ...] = (2, 4, 8)  # background batch caps in samples, ascending: the knob's rungs
+    cap: int | None = None  # starting rung; None: the largest
+    credits: int = 1  # background batches a device may run at once (the limit and the starting value)
+    window_s: float = 5.0  # rolling window for the window statistics
+    tick_ms: float = 500.0  # how often the loop looks at the window
+    target_miss_ratio: float = 0.05  # misses tolerated above the floor: more than floor + target is a violation
+    floor_miss_ratio: float = 0.0  # the critical stream's own miss ratio with no background work (P5.0 calibration)
+    confidence_z: float = 1.645  # high risk needs the Wilson lower bound of the miss ratio above the target
+    restore_fraction: float = 0.5  # low risk: miss ratio at or below this fraction of the target
+    min_matured: int = 30  # judged critical requests needed before the miss ratio is trusted
+    enter_high_ticks: int = 2  # consecutive high-risk ticks before protecting (severe risk acts at once)
+    exit_low_ticks: int = 4  # consecutive low-risk ticks before one restore step
+    cooldown_ms: float = 2000.0  # minimum time after any change before a restore step
+    severe_queue_depth: int = 4  # this many critical requests queued is severe at once
+    slack_margin_ms: float = 5.0  # two or more queued with the oldest this close to its deadline is severe
+    max_backoff_doublings: int = 3  # each failed restore doubles the low ticks needed, up to this many times
+
+
+def validate_control(c: ControlConfig, where: str = "control") -> None:
+    ladder = c.cap_ladder
+    if not ladder or any(v < 1 for v in ladder) or list(ladder) != sorted(set(ladder)):
+        raise ConfigError(f"{where}.cap_ladder must be positive integers in strictly ascending order, got {ladder}")
+    if c.cap is not None and c.cap not in ladder:
+        raise ConfigError(f"{where}.cap {c.cap} is not a rung of cap_ladder {ladder}")
+    if c.credits < 0:
+        raise ConfigError(f"{where}.credits must be >= 0, got {c.credits}")
+    for name in ("window_s", "tick_ms", "confidence_z", "slack_margin_ms"):
+        if getattr(c, name) <= 0:
+            raise ConfigError(f"{where}.{name} must be > 0, got {getattr(c, name)}")
+    if not 0 < c.target_miss_ratio < 1 or not 0 < c.restore_fraction <= 1:
+        raise ConfigError(f"{where}: target_miss_ratio must be within 0 and 1 and restore_fraction within 0 and 1")
+    if not 0 <= c.floor_miss_ratio < 1 or c.floor_miss_ratio + c.target_miss_ratio >= 1:
+        raise ConfigError(f"{where}: floor_miss_ratio must be within 0 and 1 and floor plus target below 1")
+    if c.tick_ms / 1000 > c.window_s:
+        raise ConfigError(f"{where}.tick_ms must not exceed window_s")
+    for name in ("min_matured", "enter_high_ticks", "exit_low_ticks", "severe_queue_depth"):
+        if getattr(c, name) < 1:
+            raise ConfigError(f"{where}.{name} must be >= 1, got {getattr(c, name)}")
+    if c.cooldown_ms < 0 or c.max_backoff_doublings < 0:
+        raise ConfigError(f"{where}: cooldown_ms and max_backoff_doublings must be >= 0")
+
+
+@dataclasses.dataclass(frozen=True)
 class PolicyEntry:
     name: Literal["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced", "interference",
-                  "controlled_gate"]
+                  "controlled_gate", "adaptive"]
     pace_rate_samples_per_s: float | None = None
     pace_burst_samples: int = 8
     profile_path: str | None = None
@@ -303,10 +349,7 @@ class PolicyEntry:
     when_exposed: Literal["admit", "hold"] = "admit"
     miss_budget: float | None = None
     arrival_window_s: float = 10.0
-    control_cap_ladder: tuple[int, ...] = (2, 4, 8)
-    control_cap: int | None = None
-    control_credits: int = 1
-    control_window_s: float = 5.0
+    control: ControlConfig = ControlConfig()
     label: str | None = None  # run directory name for this entry; needed when a policy appears more than once
 
 
@@ -341,6 +384,7 @@ def load_suite(path: str | Path) -> SuiteConfig:
             raise ConfigError(f"suite: miss_budget must be within 0 to 1, got {p.miss_budget}")
         if p.arrival_window_s <= 0:
             raise ConfigError(f"suite: arrival_window_s must be positive, got {p.arrival_window_s}")
+        validate_control(p.control, f"suite {suite.name} policy {p.label or p.name} control")
         if p.label is not None and not re.fullmatch(r"[A-Za-z0-9.-]+", p.label):
             raise ConfigError(f"suite: label {p.label!r} may only hold letters, digits, dot and dash")
     names = [p.label or p.name for p in suite.policies]

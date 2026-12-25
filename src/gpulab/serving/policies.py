@@ -5,6 +5,7 @@ State that must change on commit (round-robin index, pacing tokens) changes in `
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from gpulab.config import ControlConfig, validate_control
 from gpulab.serving.batching import Proposal
 
 NS = 1_000_000_000
@@ -121,6 +122,15 @@ class Policy(Protocol):
         """Called once for every request that reaches a terminal state, before the caller is notified."""
         ...
 
+    def on_tick(self, now_ns: int) -> list[tuple[str, dict]]:
+        """Called by the scheduler on every pass of its loop, before dispatch. Returns journal records (kind, data)
+        for anything the policy decided; a policy without a control loop returns none."""
+        ...
+
+    def next_tick_ns(self) -> int | None:
+        """When the policy next wants `on_tick` to run, so the scheduler wakes for it; None: never."""
+        ...
+
 
 def _fifo_order(ps: list[Proposal]) -> list[Proposal]:
     return sorted(ps, key=lambda p: p.head_seq)
@@ -155,6 +165,12 @@ class _Base:
 
     def on_terminal(self, out: Outcome) -> None:
         pass
+
+    def on_tick(self, now_ns: int) -> list[tuple[str, dict]]:
+        return []
+
+    def next_tick_ns(self) -> int | None:
+        return None
 
     # -- shared pieces --
     def _order(self, ps: list[Proposal]) -> list[Proposal]:
@@ -340,11 +356,7 @@ class PolicyConfig:
     # (None keeps the worst-case rule). The arrival rate is measured over `arrival_window_s`.
     miss_budget: float | None = None
     arrival_window_s: float = 10.0
-    # `controlled_gate` only: the strict gate with a background batch cap and credits from a control state
-    control_cap_ladder: tuple[int, ...] = (2, 4, 8)  # background batch caps in samples, ascending
-    control_cap: int | None = None  # starting rung; None: the largest
-    control_credits: int = 1  # background batches a device may run at once (the limit and the starting value)
-    control_window_s: float = 5.0  # measurement window for the window statistics
+    control: ControlConfig = ControlConfig()  # `controlled_gate` and `adaptive` only
     label: str | None = None  # suite runs only: names the run directory when one policy appears with several settings
 
 
@@ -369,10 +381,9 @@ def make_policy(cfg: PolicyConfig, costs: SoloCosts | None = None) -> Policy:
                               round(cfg.safety_margin_ms * 1e6))
         return InterferencePolicy(protected, costs, cfg.when_exposed, miss_budget=cfg.miss_budget,
                                   arrival_window_ns=round(cfg.arrival_window_s * NS))
-    if cfg.name == "controlled_gate":
-        from gpulab.serving.controller import ControlLimits, ControlState, ControlledGate
+    if cfg.name in {"controlled_gate", "adaptive"}:
+        from gpulab.serving.controller import AdaptiveGate, ControlledGate
 
-        limits = ControlLimits(tuple(cfg.control_cap_ladder), cfg.control_credits)
-        state = ControlState.initial(limits, cfg.control_cap, None, 0)
-        return ControlledGate(limits, state, round(cfg.control_window_s * NS), costs)
+        validate_control(cfg.control)
+        return (AdaptiveGate if cfg.name == "adaptive" else ControlledGate)(cfg.control, costs)
     raise ValueError(f"unknown policy {cfg.name!r}")

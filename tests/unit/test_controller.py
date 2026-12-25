@@ -1,8 +1,10 @@
 import unittest
 
-from gpulab.errors import ControlError
+from gpulab.config import ControlConfig, validate_control
+from gpulab.errors import ConfigError, ControlError
 from gpulab.serving.batching import BatchLimits
-from gpulab.serving.controller import (MIN_SERVICE_SAMPLES, ControlLimits, ControlState, Mode, WindowTracker)
+from gpulab.serving.controller import (MIN_SERVICE_SAMPLES, AdaptiveController, ControlLimits, ControlState, Mode,
+                                       WindowStats, WindowTracker, wilson_bounds)
 from gpulab.serving.policies import NS, OfferedRequest, Outcome
 from test_scheduling import MS, Harness
 
@@ -269,6 +271,302 @@ class SchedulerFeedsTheTrackerTest(unittest.TestCase):
         h.add("c", model="mobilenet_v3_large", deadline=50 * MS)
         h.s.dispatch(1)
         self.assertEqual(len(h.sent), 1)
+
+
+def stats(matured=0, misses=0, queue=0, slack=None, now=0):
+    return WindowStats(now, WINDOW, matured, matured - misses, misses, 0, queue, slack, None, None, 0, 1.0)
+
+
+LIMITS = ControlLimits((2, 4, 8), 1)
+CONFIG = ControlConfig()  # the documented defaults: 500 ms ticks, 5% target, 30 judged, 2 high and 4 low ticks, 2 s cooldown
+TICK = 500 * MS
+
+
+class Drive:
+    """Feeds an AdaptiveController one tick at a time and keeps the state it returns."""
+
+    def __init__(self, cfg=CONFIG):
+        self.state = ControlState.initial(LIMITS, None, None, 0)
+        self.c = AdaptiveController(cfg, LIMITS, self.state)
+        self.now = 0
+        self.log = []
+
+    def tick(self, matured=0, misses=0, queue=0, slack=None, evidence=None):
+        self.now += TICK
+        w = stats(matured, misses, queue, slack, self.now)
+        e = w if evidence is None else evidence
+        t = self.c.update(self.now, w, e, self.state)
+        self.state = t.state
+        self.log.append(t)
+        return t
+
+    def knobs(self):
+        return (self.state.mode, self.state.background_max_batch, self.state.background_credits)
+
+
+class WilsonTest(unittest.TestCase):
+    def test_small_windows_need_real_evidence_before_a_violation_is_confirmed(self):
+        lo, hi = wilson_bounds(2, 30, 1.645)
+        self.assertLess(lo, 0.05)  # 2 of 30 is 6.7% raw but is consistent with a rate under 5%
+        self.assertGreater(hi, 0.05)
+        self.assertGreater(wilson_bounds(5, 30, 1.645)[0], 0.05)  # 5 of 30 is not
+        self.assertEqual(wilson_bounds(0, 0, 1.645), (0.0, 1.0))
+        lo0, hi0 = wilson_bounds(0, 30, 1.645)
+        self.assertEqual(lo0, 0.0)
+        self.assertGreater(hi0, 0.05)  # zero misses in 30 cannot prove the rate is under 5%
+
+
+class ControllerDecisionTest(unittest.TestCase):
+    def test_a_quiet_start_holds_and_says_why(self):
+        d = Drive()
+        for _ in range(6):
+            t = d.tick(matured=3, misses=0)
+        self.assertEqual((t.decision, d.knobs()), ("hold", (Mode.BALANCED, 8, 1)))
+        self.assertTrue(t.reason.startswith("insufficient_evidence"))
+
+    def test_too_few_judged_requests_never_trigger_on_the_miss_ratio(self):
+        d = Drive()
+        for _ in range(8):
+            d.tick(matured=10, misses=10)  # every one missed, but only 10 judged
+        self.assertEqual(d.knobs(), (Mode.BALANCED, 8, 1))
+
+    def test_two_consecutive_high_ticks_protect_by_one_rung(self):
+        d = Drive()
+        t = d.tick(matured=40, misses=8)
+        self.assertEqual(d.knobs()[1], 8)  # one high tick is not enough
+        t = d.tick(matured=40, misses=8)
+        self.assertEqual((t.decision, d.knobs()), ("protect", (Mode.PROTECT, 4, 1)))
+        self.assertIn("miss_ratio_lower_bound", t.reason)
+
+    def test_misses_the_stream_has_anyway_are_not_blamed_on_the_background(self):
+        # 10% raw (4 of 40): high when nothing is expected, ordinary when the stream alone misses about 5%
+        flat = Drive()
+        floor = Drive(ControlConfig(floor_miss_ratio=0.05))
+        for _ in range(3):
+            flat.tick(matured=40, misses=7)
+            floor.tick(matured=40, misses=7)
+        self.assertEqual(flat.state.mode, Mode.PROTECT)
+        self.assertEqual(floor.state.mode, Mode.BALANCED)
+        d = Drive(ControlConfig(floor_miss_ratio=0.05))
+        for _ in range(2):
+            t = d.tick(matured=40, misses=14)  # 35%: far above floor plus target
+        self.assertEqual(t.decision, "protect")
+        self.assertIn(">0.100", t.reason)
+
+    def test_a_single_high_tick_between_calm_ones_changes_nothing(self):
+        d = Drive()
+        for pattern in (8, 0, 8, 0, 8, 0):
+            d.tick(matured=40, misses=pattern)
+        self.assertEqual(d.knobs(), (Mode.BALANCED, 8, 1))
+
+    def test_a_deep_queue_protects_at_once_even_with_no_judged_requests(self):
+        d = Drive()
+        t = d.tick(matured=0, queue=4)
+        self.assertEqual((t.decision, t.reason, d.knobs()), ("protect", "severe_queue_depth", (Mode.PROTECT, 4, 1)))
+
+    def test_two_queued_with_the_oldest_nearly_due_protects_at_once(self):
+        d = Drive()
+        t = d.tick(queue=2, slack=2 * MS)
+        self.assertEqual((t.reason, d.knobs()[0]), ("severe_slack", Mode.PROTECT))
+        d2 = Drive()
+        d2.tick(queue=1, slack=-10 * MS)  # one overdue request alone is not severe: it has already missed
+        self.assertEqual(d2.knobs()[0], Mode.BALANCED)
+
+    def test_a_queue_that_grows_two_ticks_running_counts_as_high_risk(self):
+        d = Drive()
+        for depth in (1, 2, 3):
+            d.tick(queue=depth)
+        self.assertEqual(d.state.mode, Mode.BALANCED)  # the first high tick
+        d.tick(queue=3)
+        d.tick(queue=2)  # not growing: streak broken
+        self.assertEqual(d.state.mode, Mode.BALANCED)
+        for depth in (1, 2, 3):
+            t = d.tick(queue=depth)
+        self.assertEqual(d.state.mode, Mode.BALANCED)
+        t = d.tick(queue=4)  # severe depth reached on top of growth
+        self.assertEqual(t.decision, "protect")
+
+    def test_protection_walks_down_the_cap_ladder_then_takes_the_credit_and_stops_at_the_floor(self):
+        d = Drive()
+        seen = []
+        for _ in range(8):
+            t = d.tick(queue=4)  # severe every tick
+            seen.append((t.decision, d.knobs()[1:]))
+        self.assertEqual(seen, [("protect", (4, 1)), ("protect", (2, 1)), ("protect", (2, 0)),
+                                ("at_floor", (2, 0)), ("at_floor", (2, 0)), ("at_floor", (2, 0)),
+                                ("at_floor", (2, 0)), ("at_floor", (2, 0))])
+        self.assertIn("no further protection", d.log[-1].reason)
+
+    def test_restore_needs_low_ticks_and_the_cooldown_then_climbs_credits_first(self):
+        d = Drive()
+        for _ in range(3):
+            d.tick(queue=4)  # down to cap 2 and no credit
+        self.assertEqual(d.knobs(), (Mode.PROTECT, 2, 0))
+        reasons, steps = [], []
+        for _ in range(40):
+            t = d.tick(matured=40, misses=0)
+            reasons.append(t.reason.split(":")[0])
+            if t.changed:
+                steps.append((d.now // MS, d.knobs()))
+            if d.state.mode is Mode.BALANCED:
+                break
+        self.assertEqual([k for _, k in steps], [(Mode.RECOVER, 2, 1), (Mode.RECOVER, 4, 1), (Mode.BALANCED, 8, 1)])
+        self.assertIn("waiting_for_low_risk", reasons)
+        gaps = [b[0] - a[0] for a, b in zip(steps, steps[1:])]
+        self.assertTrue(all(g >= 2000 for g in gaps), gaps)  # at least the cooldown between restore steps
+        self.assertEqual(d.log[-1].decision, "restored")
+
+    def test_cooldown_holds_a_restore_that_is_otherwise_due(self):
+        cfg = ControlConfig(exit_low_ticks=1, cooldown_ms=3000.0)
+        d = Drive(cfg)
+        d.tick(queue=4)
+        reasons = [d.tick(matured=40, misses=0).reason for _ in range(5)]  # ticks at 1.0 to 3.0 s, change was at 0.5 s
+        self.assertEqual(reasons, ["cooling_down"] * 5)
+        self.assertEqual(d.knobs()[0], Mode.PROTECT)
+        d.tick(matured=40, misses=0)  # 3.5 s: three seconds have passed
+        self.assertEqual(d.knobs()[0], Mode.BALANCED)
+
+    def test_a_failed_restore_returns_to_protect_and_doubles_the_wait_for_the_next(self):
+        d = Drive(ControlConfig(exit_low_ticks=2, cooldown_ms=0.0))
+        for _ in range(2):
+            d.tick(queue=4)  # cap 2
+        while d.knobs()[0] is not Mode.RECOVER:
+            d.tick(matured=40, misses=0)
+        self.assertEqual(d.knobs(), (Mode.RECOVER, 4, 1))
+        d.tick(matured=40, misses=10)
+        t = d.tick(matured=40, misses=10)  # high while recovering
+        self.assertEqual((t.decision, t.regressions, d.knobs()), ("protect", 1, (Mode.PROTECT, 2, 1)))
+        lows = 0
+        while d.state.mode is not Mode.RECOVER:
+            d.tick(matured=40, misses=0)
+            lows += 1
+        self.assertEqual(lows, 4)  # exit_low_ticks 2, doubled once
+
+    def test_no_chatter_when_the_miss_ratio_sits_on_the_threshold(self):
+        d = Drive()
+        changes = 0
+        for i in range(60):  # 2 misses of 30 raw 6.7%: above the raw target, inside its uncertainty
+            t = d.tick(matured=30, misses=2 if i % 2 else 1)
+            changes += t.changed
+        self.assertEqual((changes, d.knobs()), (0, (Mode.BALANCED, 8, 1)))
+
+    def test_sustained_overload_ends_at_the_floor_and_says_so_every_tick(self):
+        d = Drive()
+        for _ in range(30):
+            d.tick(matured=60, misses=30, queue=5)
+        self.assertEqual(d.knobs(), (Mode.PROTECT, 2, 0))
+        self.assertEqual({t.decision for t in d.log[3:]}, {"at_floor"})
+
+    def test_decisions_are_repeatable(self):
+        def run():
+            d = Drive()
+            for i in range(40):
+                d.tick(matured=40, misses=8 if i < 12 else 0, queue=4 if i == 3 else 0)
+            return [(t.decision, t.reason, t.state) for t in d.log]
+        self.assertEqual(run(), run())
+
+    def test_the_event_record_names_the_decision_the_window_and_the_change(self):
+        d = Drive()
+        t = d.tick(matured=0, queue=5)
+        ev = t.as_event()
+        self.assertEqual((ev["decision"], ev["changed"], ev["state"]["background_max_batch"],
+                          ev["previous"]["background_max_batch"], ev["window"]["queue_depth"]), ("protect", True, 4, 8, 5))
+        self.assertNotIn("previous", d.tick(matured=0).as_event())  # a tick that changes nothing carries no diff
+
+
+class ControlConfigTest(unittest.TestCase):
+    def test_bad_settings_are_refused_with_the_key_named(self):
+        for kwargs, why in (({"cap_ladder": (4, 2)}, "cap_ladder"), ({"cap": 3}, "cap 3"), ({"credits": -1}, "credits"),
+                            ({"tick_ms": 0.0}, "tick_ms"), ({"target_miss_ratio": 1.5}, "target_miss_ratio"),
+                            ({"tick_ms": 9000.0}, "tick_ms must not exceed"), ({"min_matured": 0}, "min_matured"),
+                            ({"floor_miss_ratio": 0.96}, "floor_miss_ratio")):
+            with self.assertRaisesRegex(ConfigError, why, msg=str(kwargs)):
+                validate_control(ControlConfig(**kwargs))
+        validate_control(ControlConfig())
+
+
+class EvidenceSinceChangeTest(unittest.TestCase):
+    def test_only_requests_judged_after_the_change_count_as_evidence(self):
+        t = WindowTracker(WINDOW)
+        for i in range(4):  # four misses with deadlines at 100..400 ms
+            t.offered(offer(f"m{i}", (i + 1) * 100 * MS), 0)
+        for i in range(4):  # four on time with deadlines at 600..900 ms
+            t.offered(offer(f"o{i}", (i + 6) * 100 * MS), 0)
+            t.terminal(outcome(f"o{i}", "succeeded", 10 * MS, (i + 6) * 100 * MS, 5 * MS))
+        s = t.stats(NS)
+        self.assertEqual((s.matured, s.misses), (8, 4))
+        s = t.stats(NS, since_ns=450 * MS)
+        self.assertEqual((s.matured, s.misses), (4, 0))  # the misses were before the change
+        self.assertEqual(t.stats(NS).misses, 4)  # asking with a cut does not change the window itself
+
+
+class AdaptiveGateEndToEndTest(unittest.TestCase):
+    """Synthetic pressure through the real scheduler: lateness raises risk, the gate tightens, calm brings it back."""
+
+    CFG = ControlConfig(tick_ms=100.0, window_s=2.0, min_matured=10, cooldown_ms=300.0, exit_low_ticks=2,
+                        enter_high_ticks=2)
+
+    class Sink:
+        def __init__(self):
+            self.events = []
+
+        def append(self, kind, t_ns, request_ids=(), **fields):
+            self.events.append((kind, t_ns, fields.get("data")))
+
+    def drive(self, late_until_s, total_s):
+        """A critical request every 50 ms against one resident instance. Until `late_until_s` a batch takes 80 ms (the
+        instance cannot keep up and a backlog builds), afterwards 10 ms."""
+        h = Harness("adaptive", devices=(("gpuA", ["mobilenet_v3_large", "resnet50"]),), control=self.CFG)
+        h.ledger.sink = sink = self.Sink()
+        pending, n = [], 0
+        for step in range(int(total_s * 100)):  # 10 ms steps
+            now = step * 10 * MS
+            for item in [p for p in pending if p[0] <= now]:
+                h.finish(item[1], item[0])
+                pending.remove(item)
+            if step % 5 == 0:
+                h.add(f"c{n}", model="mobilenet_v3_large", samples=1, deadline=now + 50 * MS, now=now)
+                n += 1
+            h.s.on_tick(now)
+            before = len(h.sent)
+            h.s.dispatch(now)
+            service = 80 * MS if now < late_until_s * 1_000_000_000 else 10 * MS
+            pending += [(now + service, b) for b in h.sent[before:]]
+        return h, sink
+
+    def test_pressure_tightens_the_gate_and_calm_restores_it_with_every_step_journaled(self):
+        h, sink = self.drive(late_until_s=4.0, total_s=14.0)
+        controls = [(t, d) for k, t, d in sink.events if k == "control"]
+        self.assertGreater(len(controls), 100)  # a record every tick
+        decisions = [d["decision"] for _, d in controls if d["changed"]]
+        self.assertIn("protect", decisions)
+        self.assertIn("restore", decisions)
+        self.assertEqual(decisions[-1], "restored")  # and ends back at the baseline
+        self.assertEqual(h.s.policy.state.mode, Mode.BALANCED)
+        protects = [d for _, d in controls if d["decision"] == "protect"]
+        self.assertEqual(protects[0]["previous"]["background_max_batch"], 8)
+        self.assertLess(min(d["state"]["background_max_batch"] for _, d in controls), 8)
+        versions = [d["state"]["version"] for _, d in controls]
+        self.assertEqual(versions, sorted(versions))  # the state only moves forward
+
+    def test_without_pressure_it_never_changes_anything(self):
+        h, sink = self.drive(late_until_s=0.0, total_s=8.0)
+        self.assertFalse([d for k, _, d in sink.events if k == "control" and d["changed"]])
+        self.assertEqual(h.s.policy.state.version, 0)
+
+    def test_a_new_state_applies_to_later_proposals_only(self):
+        h, _ = self.drive(late_until_s=4.0, total_s=3.0)
+        policy = h.s.policy
+        self.assertLess(policy.state.background_max_batch, 8)
+        h.s.limits["background"] = BatchLimits(8, 0)
+        for i in range(6):
+            h.add(f"b{i}", model="resnet50", cls="background", samples=1, now=10_000 * MS)
+        before = len(h.sent)
+        cap = policy.state.background_max_batch
+        policy.apply(policy.state.change(policy.limits, 1, background_credits=1))
+        h.s.dispatch(10_000 * MS)
+        sent = [b for b in h.sent[before:] if b.model.model_id == "resnet50"]
+        self.assertTrue(all(b.total_samples <= cap for b in sent))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,31 @@
+# P5.2 real-GPU check on the tight P4 scenario (50 ms deadline, floor about 4.6%): the adaptive controller against the two
+# fixed caps it moves between, on one calibration seed (14300, disjoint from profiling, P4 and the P5.3 held-out 15000+).
+# The controller is told the stream's own floor (P5.0) so it does not blame the background for misses it would have anyway.
+name = "p5_2_check"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p4_units2.toml"]
+repetitions = 1
+seed_base = 14300
+cooldown_s = 4.0
+
+[[policies]]
+name = "adaptive"
+label = "adaptive"
+
+[policies.control]
+floor_miss_ratio = 0.045
+
+[[policies]]
+name = "controlled_gate"
+label = "fixed-cap8"
+
+[policies.control]
+cap = 8
+
+[[policies]]
+name = "controlled_gate"
+label = "fixed-cap2"
+
+[policies.control]
+cap = 2

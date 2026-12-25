@@ -9,13 +9,17 @@ change, and the gate that applies that state. Pure logic: no clock, no threads, 
   setting of the knobs. A new state is built only through `ControlState.change`, which validates it against the limits.
 * `ControlledGate` is the strict gate (background never starts while critical work is queued or running on a device,
   a batch in flight is never interrupted) whose background batch cap and background credits come from the state. With a
-  fixed state it behaves like `static_gate`; the P5.2 control loop changes the state, never the gate."""
+  fixed state it behaves like `static_gate`.
+* `AdaptiveController` is the control loop: every tick it reads the window, decides whether the critical deadline risk
+  is high, low or unknown, and moves the state one rung. `AdaptiveGate` is the `controlled_gate` that runs the loop."""
 
 import heapq
+import math
 from collections import deque
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
+from gpulab.config import ControlConfig
 from gpulab.errors import ControlError
 from gpulab.serving.policies import NS, Action, OfferedRequest, Outcome, Snapshot, SoloCosts, StaticGate
 
@@ -130,7 +134,9 @@ class WindowTracker:
             else:
                 del self._critical[rid]
 
-    def stats(self, now_ns: int) -> WindowStats:
+    def stats(self, now_ns: int, since_ns: int | None = None) -> WindowStats:
+        """The window statistics. With `since_ns`, the judged counts cover only requests whose deadline is later than
+        it, which is the evidence about whatever setting began then; everything else is unchanged."""
         self._mature(now_ns)
         floor = now_ns - self._window_ns
         for dq in (self._canceled, self._offers):
@@ -139,7 +145,9 @@ class WindowTracker:
         for dq in (self._matured, self._service, self._background):
             while dq and dq[0][0] <= floor:
                 dq.popleft()
-        misses = sum(1 for _, missed in self._matured if missed)
+        judged = [missed for deadline_ns, missed in self._matured if since_ns is None or deadline_ns > since_ns]
+        canceled = sum(1 for deadline_ns in self._canceled if since_ns is None or deadline_ns > since_ns)
+        misses = sum(judged)
         queued = [e for e in self._critical.values() if e.dispatch_ns is None and e.terminal_ns is None]
         slack = min((e.deadline_ns - now_ns for e in queued), default=None)
         observed_ns = 0 if self._first_offer_ns is None else now_ns - self._first_offer_ns
@@ -151,7 +159,7 @@ class WindowTracker:
             values = sorted(v for _, v in self._service)
             p95 = values[max(0, -(-95 * len(values) // 100) - 1)]  # nearest rank
         return WindowStats(
-            now_ns, self._window_ns, len(self._matured), len(self._matured) - misses, misses, len(self._canceled),
+            now_ns, self._window_ns, len(judged), len(judged) - misses, misses, canceled,
             len(queued), slack, rate, p95, sum(s for _, s in self._background),
             0.0 if self._first_offer_ns is None else min(1.0, max(0.0, observed_ns / self._window_ns)))
 
@@ -207,12 +215,12 @@ class ControlledGate(StaticGate):
     measurements kept up to date from the request lifecycle."""
     name = "controlled_gate"
 
-    def __init__(self, limits: ControlLimits, state: ControlState, window_ns: int, costs: SoloCosts | None = None,
-                 max_tracked: int = 200_000) -> None:
+    def __init__(self, cfg: ControlConfig, costs: SoloCosts | None = None, max_tracked: int = 200_000) -> None:
         super().__init__(costs)
-        state.check(limits)
-        self.limits, self.state = limits, state
-        self.tracker = WindowTracker(window_ns, max_tracked)
+        self.cfg = cfg
+        self.limits = ControlLimits(tuple(cfg.cap_ladder), cfg.credits)
+        self.state = ControlState.initial(self.limits, cfg.cap, None, 0)
+        self.tracker = WindowTracker(round(cfg.window_s * NS), max_tracked)
 
     def apply(self, state: ControlState) -> None:
         """Install a new state (only the control loop calls this). It takes effect for proposals made from now on;
@@ -254,3 +262,182 @@ class ControlledGate(StaticGate):
                 continue
             out.append((d, s))
         return out
+
+
+def wilson_bounds(misses: int, n: int, z: float) -> tuple[float, float]:
+    """Wilson score interval for a proportion: well behaved for the small windows a 5 s window gives, where the raw
+    ratio of 2 misses in 30 (6.7%) says little about whether the true rate exceeds 5%."""
+    if n <= 0:
+        return 0.0, 1.0
+    p, z2 = misses / n, z * z
+    denom = 1 + z2 / n
+    centre = (p + z2 / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+@dataclass(frozen=True, slots=True)
+class ControlTick:
+    """What one look at the window decided. `state` is in force after the tick; `previous` before it."""
+    now_ns: int
+    decision: str  # hold | protect | restore | restored | at_floor
+    reason: str
+    previous: ControlState
+    state: ControlState
+    high_ticks: int
+    low_ticks: int
+    regressions: int
+    window: WindowStats
+    evidence: WindowStats  # the judged counts since the last change
+
+    @property
+    def changed(self) -> bool:
+        return self.state != self.previous
+
+    def as_event(self) -> dict:
+        def knobs(st: ControlState) -> dict:
+            return {"mode": st.mode.value, "background_max_batch": st.background_max_batch,
+                    "background_credits": st.background_credits, "version": st.version}
+        w = self.window
+        return {"decision": self.decision, "reason": self.reason, "changed": self.changed, "state": knobs(self.state),
+                **({"previous": knobs(self.previous)} if self.changed else {}),
+                "high_ticks": self.high_ticks, "low_ticks": self.low_ticks, "regressions": self.regressions,
+                "evidence": {"since_ns": self.previous.last_change_ns, "matured": self.evidence.matured,
+                             "misses": self.evidence.misses},
+                "window": {"matured": w.matured, "misses": w.misses, "queue_depth": w.queue_depth,
+                           "oldest_slack_ns": w.oldest_slack_ns, "arrival_rate_per_s": w.arrival_rate_per_s,
+                           "p95_service_ns": w.p95_service_ns, "background_samples": w.background_samples,
+                           "coverage": w.coverage}}
+
+
+class AdaptiveController:
+    """The control loop's decision rule. It owns only the streak counters; the state it works on is passed in and the
+    next one is returned, so a test can drive it with hand-made `WindowStats`.
+
+    Risk is judged on the evidence about the current setting only (requests whose deadline came after the last
+    change), so one fix is not followed by more steps taken on misses it already cured:
+    * high: the Wilson lower bound of the miss ratio exceeds the floor plus the target, or the critical queue grew two
+      ticks running;
+    * low: the miss ratio is at or under the floor plus `restore_fraction` of the target, with the queue near empty and
+      slack to spare;
+    * severe (acts at once): the queue is deep, or two or more are queued and the oldest is nearly at its deadline.
+    Too little evidence is neither high nor low. A protective step lowers the background cap one rung, and at the
+    lowest rung takes one background credit; a restore step runs the same ladder upward, credits first. A failed
+    restore (high risk while recovering) doubles the low ticks the next restore needs, up to a cap."""
+
+    def __init__(self, cfg: ControlConfig, limits: ControlLimits, baseline: ControlState) -> None:
+        self.cfg, self.limits, self.baseline = cfg, limits, baseline
+        self._high = self._low = self._regressions = 0
+        self._depths: deque[int] = deque(maxlen=3)
+
+    def update(self, now_ns: int, window: WindowStats, evidence: WindowStats, state: ControlState) -> ControlTick:
+        cfg = self.cfg
+        self._depths.append(window.queue_depth)
+        growing = (len(self._depths) == 3 and self._depths[0] < self._depths[1] < self._depths[2]
+                   and window.queue_depth >= 2)
+        margin_ns = round(cfg.slack_margin_ms * 1e6)
+        slack = window.oldest_slack_ns
+        severe_queue = window.queue_depth >= cfg.severe_queue_depth
+        severe_slack = window.queue_depth >= 2 and slack is not None and slack < margin_ns
+        enough = evidence.matured >= cfg.min_matured
+        lower, _upper = wilson_bounds(evidence.misses, evidence.matured, cfg.confidence_z) if enough else (0.0, 1.0)
+        # misses the critical stream has anyway (floor) are not the background's doing, so risk is judged above them
+        high_above = cfg.floor_miss_ratio + cfg.target_miss_ratio
+        low_below = cfg.floor_miss_ratio + cfg.restore_fraction * cfg.target_miss_ratio
+        high = (enough and lower > high_above) or growing
+        low = (enough and evidence.misses / evidence.matured <= low_below
+               and window.queue_depth <= 1 and (slack is None or slack >= margin_ns))
+        if high:
+            self._high, self._low = self._high + 1, 0
+        elif low:
+            self._high, self._low = 0, self._low + 1
+        else:
+            self._high = self._low = 0
+
+        if severe_queue or severe_slack or self._high >= cfg.enter_high_ticks:
+            why = ("severe_queue_depth" if severe_queue else "severe_slack" if severe_slack
+                   else "queue_growing" if growing and not (enough and lower > high_above)
+                   else f"miss_ratio_lower_bound={lower:.3f}>{high_above:.3f}")
+            return self._protect(now_ns, window, evidence, state, why)
+        needed = cfg.exit_low_ticks * 2 ** min(self._regressions, cfg.max_backoff_doublings)
+        cooled = now_ns - state.last_change_ns >= cfg.cooldown_ms * 1e6
+        if state.mode is not Mode.BALANCED and self._low >= needed and cooled:
+            return self._restore(now_ns, window, evidence, state)
+        if state.mode is Mode.BALANCED:
+            why = "balanced" if enough or window.queue_depth else f"insufficient_evidence:{evidence.matured}<{cfg.min_matured}"
+        elif not enough:
+            why = f"insufficient_evidence:{evidence.matured}<{cfg.min_matured}"
+        elif self._low >= needed:
+            why = "cooling_down"
+        else:
+            why = f"waiting_for_low_risk:{self._low}/{needed}"
+        return self._tick(now_ns, "hold", why, state, state, window, evidence)
+
+    def _tick(self, now_ns, decision, reason, previous, state, window, evidence) -> ControlTick:
+        return ControlTick(now_ns, decision, reason, previous, state, self._high, self._low, self._regressions,
+                           window, evidence)
+
+    def _protect(self, now_ns, window, evidence, state: ControlState, why: str) -> ControlTick:
+        ladder = self.limits.cap_ladder
+        rung = ladder.index(state.background_max_batch)
+        if rung > 0:
+            knobs = {"background_max_batch": ladder[rung - 1]}
+        elif state.background_credits > 0:
+            knobs = {"background_credits": state.background_credits - 1}
+        else:
+            self._high = self._low = 0
+            return self._tick(now_ns, "at_floor", f"{why}; no further protection available", state, state, window,
+                              evidence)
+        if state.mode is Mode.RECOVER:
+            self._regressions += 1  # the last restore did not hold
+        new = state.change(self.limits, now_ns, mode=Mode.PROTECT, **knobs)
+        self._high = self._low = 0
+        return self._tick(now_ns, "protect", why, state, new, window, evidence)
+
+    def _restore(self, now_ns, window, evidence, state: ControlState) -> ControlTick:
+        ladder, base = self.limits.cap_ladder, self.baseline
+        if state.background_credits < base.background_credits:
+            knobs = {"background_credits": state.background_credits + 1}
+        elif state.background_max_batch < base.background_max_batch:
+            knobs = {"background_max_batch": ladder[ladder.index(state.background_max_batch) + 1]}
+        else:
+            knobs = {}
+        after = (knobs.get("background_credits", state.background_credits),
+                 knobs.get("background_max_batch", state.background_max_batch))
+        done = after == (base.background_credits, base.background_max_batch)
+        new = state.change(self.limits, now_ns, mode=Mode.BALANCED if done else Mode.RECOVER, **knobs)
+        self._high = self._low = 0
+        if done:
+            self._regressions = 0
+        return self._tick(now_ns, "restored" if done else "restore", "low_risk", state, new, window, evidence)
+
+
+class AdaptiveGate(ControlledGate):
+    """`controlled_gate` plus the control loop: every `tick_ms` it reads the window and may move the state one rung.
+    A decision takes effect for proposals made afterwards; a batch already submitted is never touched. Ticks start with
+    the first offered request and each one is journaled as a `control` event."""
+    name = "adaptive"
+
+    def __init__(self, cfg: ControlConfig, costs: SoloCosts | None = None, max_tracked: int = 200_000) -> None:
+        super().__init__(cfg, costs, max_tracked)
+        self.controller = AdaptiveController(cfg, self.limits, self.state)
+        self._tick_ns = round(cfg.tick_ms * 1e6)
+        self._next_tick_ns: int | None = None
+
+    def on_offered(self, req: OfferedRequest, now_ns: int) -> None:
+        super().on_offered(req, now_ns)
+        if self._next_tick_ns is None:
+            self._next_tick_ns = now_ns + self._tick_ns
+
+    def next_tick_ns(self) -> int | None:
+        return self._next_tick_ns
+
+    def on_tick(self, now_ns: int) -> list[tuple[str, dict]]:
+        if self._next_tick_ns is None or now_ns < self._next_tick_ns:
+            return []
+        self._next_tick_ns = now_ns + self._tick_ns  # a stalled loop runs one tick, not a burst of missed ones
+        tick = self.controller.update(now_ns, self.tracker.stats(now_ns),
+                                      self.tracker.stats(now_ns, since_ns=self.state.last_change_ns), self.state)
+        if tick.changed:
+            self.apply(tick.state)
+        return [("control", tick.as_event())]

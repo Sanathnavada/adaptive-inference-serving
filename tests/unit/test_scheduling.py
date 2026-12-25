@@ -2,7 +2,7 @@ import dataclasses
 import unittest
 from pathlib import Path
 
-from gpulab.config import BatchClassConfig, BatchingConfig, load_run_config
+from gpulab.config import BatchClassConfig, BatchingConfig, ControlConfig, load_run_config
 from gpulab.runtime.models import ModelRegistry
 from gpulab.serving.batching import BatchLimits, Proposal, Wait, plan_batch
 from gpulab.serving.ledger import Ledger
@@ -97,13 +97,14 @@ class Harness:
 
     def __init__(self, policy="uncontrolled", devices=((("gpuA"), ["resnet50", "mobilenet_v3_large"]),
                                                        (("gpuB"), ["resnet50", "mobilenet_v3_large"])),
-                 slots=2, pace=None, contexts=False, **cfg_over):
+                 slots=2, pace=None, contexts=False, control=None, **cfg_over):
         cfg = load_run_config(ROOT / "configs/fake.toml")
         cfg = dataclasses.replace(cfg, batching=BatchingConfig(BatchClassConfig(1, 0.0), BatchClassConfig(1, 0.0)),
                                   worker_slots=slots, **cfg_over)
         self.sent, self.accept, self.terminal = [], True, []
         costs = SoloCosts({"resnet50": (4 * MS, 2 * MS), "mobilenet_v3_large": (2 * MS, 1 * MS)})
-        pol = make_policy(PolicyConfig(policy, pace_rate_samples_per_s=pace, pace_burst_samples=8), costs)
+        pol = make_policy(PolicyConfig(policy, pace_rate_samples_per_s=pace, pace_burst_samples=8,
+                                       control=control or ControlConfig()), costs)
         self.ledger = Ledger()
         self.s = Scheduler(cfg, REG, self.ledger, pol, self._send, lambda e, r: self.terminal.append(e.request.request_id),
                            costs)

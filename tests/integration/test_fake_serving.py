@@ -8,11 +8,12 @@ from pathlib import Path
 from gpulab.bench.run import run_fake
 from gpulab.bench.trace import NS
 from gpulab.cli import main
-from gpulab.config import TrafficConfig, load_run_config, load_scenario
+from gpulab.config import ControlConfig, ScenarioConfig, TrafficConfig, load_run_config, load_scenario
 from gpulab.errors import ConfigError
 from gpulab.observe.validate import validate_run
-from gpulab.runtime.fake_worker import FakeWorkerSpec
+from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
 from gpulab.runtime.models import ModelRegistry
+from gpulab.serving.policies import PolicyConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -120,3 +121,66 @@ class FakeServingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdaptiveFakeTest(unittest.TestCase):
+    """The control loop against the fake worker on one device with one slot: critical requests have a 20 ms deadline
+    and a background batch of n samples takes 4 + 5n ms, so a critical arrival behind a batch of 8 (44 ms) or 4 (24 ms)
+    often misses, while a batch of 2 (14 ms) is safe. The loop should find that out on its own."""
+
+    CONTROL = ControlConfig(window_s=3.0, tick_ms=250.0, min_matured=20, cooldown_ms=1000.0)
+    MS = 1_000_000
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        base = load_run_config(ROOT / "configs/fake.toml")
+        self.cfg = dataclasses.replace(base, worker_slots=1, devices=base.devices[:1])
+        self.reg = ModelRegistry.load(ROOT / "configs/models.toml")
+        ms = self.MS
+        self.fake = FakeWorkerSpec(costs={"mobilenet_v3_large": FakeModelCost(2 * ms, 1 * ms),
+                                          "resnet50": FakeModelCost(4 * ms, 5 * ms),
+                                          "encoder6": FakeModelCost(8 * ms, 12 * ms)})
+        self.sc = ScenarioConfig("pressure", 40.0, [
+            TrafficConfig("mobilenet_v3_large", "critical", "poisson", 20.0, 1, 20.0),
+            TrafficConfig("resnet50", "background", "poisson", 125.0, 1)], warmup_s=5.0, drain_timeout_s=5.0)
+
+    def run_policy(self, name, policy, seed=3):
+        summary = run_fake(self.cfg, self.sc, self.reg, seed, self.tmp / name, self.fake, policy=policy)
+        events = [json.loads(line) for line in (self.tmp / name / "events.jsonl").read_text().splitlines()]
+        return summary, [e["data"] for e in events if e["kind"] == "control"]
+
+    def fixed(self, cap):
+        return PolicyConfig("controlled_gate", control=ControlConfig(cap=cap))
+
+    def test_the_loop_finds_the_safe_background_batch_and_journals_every_step(self):
+        top, _ = self.run_policy("cap8", self.fixed(8))
+        safe, _ = self.run_policy("cap2", self.fixed(2))
+        adaptive, control = self.run_policy("adaptive", PolicyConfig("adaptive", control=self.CONTROL))
+        self.assertEqual(validate_run(self.tmp / "adaptive"), [])
+        miss = lambda s: s["classes"]["critical"]["miss_rate"]  # noqa: E731
+        self.assertGreater(miss(top), 0.10)  # the premise: the top rung really does hurt
+        self.assertEqual(miss(safe), 0.0)  # and the bottom rung is safe
+        self.assertLess(miss(adaptive), 0.5 * miss(top))
+        changes = [c for c in control if c["changed"]]
+        self.assertEqual([c["state"]["background_max_batch"] for c in changes if c["decision"] == "protect"][:2], [4, 2])
+        self.assertGreater(len(control), 100)  # one record per tick, changed or not
+        versions = [c["state"]["version"] for c in control]
+        self.assertEqual(versions, sorted(versions))
+        self.assertGreater(adaptive["classes"]["background"]["samples_per_s_in_window"], 100)  # background kept running
+
+    def test_probing_a_larger_batch_after_recovery_costs_misses_a_fixed_safe_cap_does_not(self):
+        _, control = self.run_policy("adaptive", PolicyConfig("adaptive", control=self.CONTROL))
+        decisions = [c["decision"] for c in control if c["changed"]]
+        self.assertIn("restore", decisions)  # it does go back up to test the higher rung
+        self.assertGreater(decisions.count("protect"), 2)  # and has to come back down
+
+    def test_a_policy_without_a_control_loop_journals_no_control_records(self):
+        _, control = self.run_policy("gate", PolicyConfig("static_gate"))
+        self.assertEqual(control, [])
+
+    def test_the_run_is_reproducible(self):
+        a, ca = self.run_policy("a", PolicyConfig("adaptive", control=self.CONTROL))
+        b, cb = self.run_policy("b", PolicyConfig("adaptive", control=self.CONTROL))
+        self.assertEqual((a, ca), (b, cb))
+        self.assertEqual((self.tmp / "a/events.jsonl").read_bytes(), (self.tmp / "b/events.jsonl").read_bytes())

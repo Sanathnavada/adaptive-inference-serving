@@ -210,10 +210,13 @@ class Scheduler:
             self.queues.remove([rid])
             self.ledger.expire(rid, now)
             self._notify(rid, None)
+        for kind, data in self.policy.on_tick(now):  # the policy's own decisions, journaled in loop order
+            if self.ledger.sink is not None:
+                self.ledger.sink.append(kind, now, [], data=data)
 
     def next_wake_ns(self) -> int | None:
         """Earliest time something may become possible with no new event: a batch wait, pacing, or an expiry."""
-        cands = [t for t in (self._wake_ns, self.queues.next_expiry_ns(
+        cands = [t for t in (self._wake_ns, self.policy.next_tick_ns(), self.queues.next_expiry_ns(
             self.cfg.expiry_policy == "drop_expired", self.cfg.queue_max_residence_ms * MS)) if t is not None]
         return min(cands) if cands else None
 

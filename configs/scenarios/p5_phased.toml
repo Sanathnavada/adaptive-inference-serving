@@ -1,0 +1,47 @@
+# P5 phased load: the critical MobileNet stream runs quiet (15 per second), busy (30 per second) and quiet again, each phase
+# 12 s, with the same 120 ms deadline throughout (P5.0: the critical stream alone misses under 1% at both rates). Closed-loop
+# background ResNet keeps the device busy. The controller sees load that changes; a fixed background cap has to be tuned
+# for one phase.
+name = "p5_phased"
+duration_s = 36.0
+warmup_s = 4.0
+drain_timeout_s = 8.0
+repetitions = 3
+seed_base = 14200
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 120.0
+phase_start_s = 0.0
+phase_end_s = 12.0
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 30.0
+request_samples = 16
+deadline_ms = 120.0
+phase_start_s = 12.0
+phase_end_s = 24.0
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 120.0
+phase_start_s = 24.0
+phase_end_s = 36.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 4
+request_samples = 2

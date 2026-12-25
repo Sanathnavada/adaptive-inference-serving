@@ -526,6 +526,8 @@ else:
 return bounded_action(mode, limits, evidence=window)
 ```
 
+P5.2 as built (`serving/controller.py`, `docs/experiments/p5_2_control_loop.md`): `AdaptiveController` is a pure decision function over the rolling window and the evidence judged since its last change; `AdaptiveGate` (policy `adaptive`) ticks from the scheduler through `on_tick`/`next_tick_ns` and journals one `control` record per tick. Settings are one `ControlConfig` block. Deviations: `update` always returns a `ControlTick` (with a `changed` flag) rather than an action or none, `high_ticks`/`low_ticks` live in the controller, risk is judged above `floor_miss_ratio` plus the target, and critical batch and wait knobs and co-run admission by mode stay deferred (ADR 005). A real-GPU check showed no change at a 120 ms deadline (none justified) and three protects and two restores on the tight scenario.
+
 Keep event-driven risk/strict gate immediately responsive to arrivals when configured; controller's slow loop changes mode/limits rather than substituting for arrival notifications. Track CPU scheduler overhead for ticks. Unit tests fake clock: quiet startup, burst immediate risk, insufficient samples, high streak, no oscillations around threshold, recovery after cooldown, config clamps, impossible load, missing profile, no changes in flight, repeatable transitions, starvation counted. Acceptance at least one actual state change in burst benchmark if risk triggers; if not, scenario must be measured and demonstrate why no action was justified (e.g. enough capacity); test synthetic pressure always exercises transitions.
 
 ### P5.3 SLO experiments and causal comparison (E2/E3)
