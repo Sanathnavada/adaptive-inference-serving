@@ -65,7 +65,7 @@ Critical miss percent, median with min to max over seeds, and background samples
 
 | Mode | Policy | Critical miss % | Background samples/s |
 |---|---|---|---|
-| streams | floor, no background work (3 of 5 seeds) | 4.6 (3.2 to 9.4) | 0 |
+| streams | floor, no background work | 3.6 (2.7 to 5.1) | 0 |
 | streams | gate, background batch 4 | 10.9 (5.6 to 13.3) | 109.0 |
 | streams | gate, background batch 2 | 4.3 (2.8 to 7.4) | 87.3 |
 | streams | interference v1 | 24.1 (22.4 to 25.2) | 115.4 |
@@ -81,9 +81,10 @@ Findings:
    streams it cuts misses from 24.1% to 7.7%, but the gate with background batch 2 keeps about the same background rate
    (87 against 90) with 4.3% misses, lower in 4 of 5 seeds. In contexts the rule misses 19.8% against 8.9% for the gate
    with batch 4 at the same background rate (111.6 against 110.6), higher in all 5 seeds.
-2. **A background batch of 2 reaches the floor.** The gate with batch 2 misses 4.3% (streams) and 5.8% (contexts)
-   against floors of 4.6% and 4.6%: what remains is critical requests queuing behind the critical model's own batches,
-   which no background policy removes. The price is about 20% less background work than batch 4.
+2. **A background batch of 2 comes close to the floor.** The gate with batch 2 misses 4.3% (streams) and 5.8% (contexts)
+   against floors of 3.6% and 4.6%; in streams it is above the floor on 4 of 5 seeds, by up to 4 points. What remains is
+   mostly critical requests queuing behind the critical model's own batches, which no background policy removes. The
+   price is about 20% less background work than batch 4.
 3. **The rule loses by starting background work beside active critical work.** In streams 98% of its background batches
    had size 2, the control's size, yet it missed 7.7% against 4.3%; in contexts 96% had size 4, the gate's size, with
    19.8% against 8.9%. About 450 (streams) and 750 (contexts) background batches were started next to critical work.
@@ -98,8 +99,8 @@ Findings:
 
 Data quality and corrections. Runs rejected by the generator-lag gate (p99 lag 3.9 to 5.0 ms against 2.5 ms; normal runs
 sit near 0.1 ms) were re-run on the same seeds and the rejected directories are kept as `.attempt-*`: contexts v2 seed
-13004 and streams floor seeds 13000 and 13001. Contexts v1 seed 13002 was rejected twice and is left out (4 of 5); the
-streams floor stays at 3 of 5 until its re-run. One streams control run (seed 13003) slowed 2.3 times partway through
+13004 and streams floor seeds 13000 and 13001 (the streams floor was then re-run whole, 5 of 5, at the P5.0 commit). Contexts v1 seed
+13002 was rejected twice and is left out (4 of 5). One streams control run (seed 13003) slowed 2.3 times partway through
 (no other run exceeded 1.3), was set aside as `.attempt-1-suspect-midrun-slowdown` and re-run; the GPU telemetry under
 WSL2 returns no clocks or temperature, so throttling cannot be excluded. Two of my own mistakes were caught late and
 fixed: the first contexts held-out suite pointed at the streams config, so those runs were in the wrong mode and are

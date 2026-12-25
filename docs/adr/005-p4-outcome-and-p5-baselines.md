@@ -7,8 +7,8 @@ Status: accepted (2026-12-25). Evidence: `docs/experiments/p4_evaluation.md` and
 The interference rule (v1, then a queue-aware v2) predicts batch service time well but did not beat a static gate with
 a small background batch on held-out seeds. At the same background batch size the rule missed 3 to 11 points more
 deadlines, and the only difference between the two is that the rule starts background batches beside active critical
-work. A background batch of 2 reached the critical-only floor in both modes at about 20% less background work than
-batch 4. Published work gates best-effort launches while latency-critical work needs the GPU (Berth, arXiv 2611.25091)
+work. A background batch of 2 came within about one point of the critical-only floor in both modes at about 20% less
+background work than batch 4. Published work gates best-effort launches while latency-critical work needs the GPU (Berth, arXiv 2611.25091)
 and adjusts the best-effort share from measured latency (GPUColo, DySM); no source found benchmarks a tuned static cap
 against such controllers, so that comparison is this project's to make. These are search summaries, not full reads.
 

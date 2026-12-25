@@ -13,7 +13,7 @@ from collections import defaultdict
 from pathlib import Path
 
 WARMUP_NS = 5_000_000_000  # the floor scenarios' warmup; requests offered earlier are not scored
-GRID_MS = (25, 30, 35, 40, 45, 50, 60, 70, 80, 100, 150)
+GRID_MS = (25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 120, 150)
 
 
 def latencies_ms(run: Path) -> list[float]:

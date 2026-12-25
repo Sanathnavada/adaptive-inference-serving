@@ -496,6 +496,8 @@ The background batch quantum (small sample-level background batches within the p
 
 Before any controller work (research: `docs/experiments/p5_research.md`): measure the critical-only floor against critical rate and deadline and choose scenario deadlines where the floor is under 1%, so a miss ratio above the 5% target is real interference. The 50 ms scenario stays as the labelled historical reproduction, where the floor itself is reported as the limit. Phased-load scenarios (quiet, high, quiet) use the existing traffic phase fields; a Gamma arrival option (coefficient of variation 1, 2, 3 at one mean rate) is added to the trace generator for a burstiness sweep.
 
+P5.0 as built (`docs/experiments/p5_scenario_calibration.md`, `scripts/p5_floor_report.py`): the floor grows from under 1% to over 40% between 30% and 80% busy and bursty arrivals multiply it, so the steady scenario is 15 per second with an 80 ms deadline and the phased scenario is 15, 30 and 15 per second with a 120 ms deadline in streams; the burstiness sweep runs at a lower mean rate chosen with the same script. The sweep is one command and one script per device, rerun on every new device.
+
 ### P5.1 Metrics windows and gate
 
 Harness quality gates (ADR 005): a run is invalid when critical service time drifts within the run (worst 5 s window over 1.5 times the first windows; one of 40 P4 runs exceeded 1.3 and one reached 2.3), and generator-lag rejections are re-run automatically up to a bound, each kept as an attempt.
