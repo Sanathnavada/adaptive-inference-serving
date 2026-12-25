@@ -1,0 +1,28 @@
+# P4 v2 held-out comparison (streams) on seeds 13000+, disjoint from profiling, v1 evaluation and calibration: the v1
+# interference rule and the queue-aware rule at the budget the calibration rule chose, both on the v2 profile store so
+# only the queue-awareness differs. The tuned static gate with background batch 4 is p4v2_eval_streams_bgcap4.toml.
+name = "p4v2_eval_streams"
+config = "configs/local_resident.toml"
+scenarios = ["configs/scenarios/p4_units2.toml"]
+repetitions = 5
+seed_base = 13000
+cooldown_s = 4.0
+
+[[policies]]
+name = "interference"
+label = "interference-v1"
+profile_path = "~/archives/gpulab/profile_local_v2_2026-12-25/profile.json"
+critical_model_id = "mobilenet_v3_large"
+critical_samples = 16
+critical_deadline_ms = 50.0
+safety_margin_ms = 2.0
+
+[[policies]]
+name = "interference"
+label = "interference-v2-b05"
+miss_budget = 0.05
+profile_path = "~/archives/gpulab/profile_local_v2_2026-12-25/profile.json"
+critical_model_id = "mobilenet_v3_large"
+critical_samples = 16
+critical_deadline_ms = 50.0
+safety_margin_ms = 2.0
