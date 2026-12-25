@@ -51,3 +51,73 @@ the spread of 3 seeds and is not read as a trend.
 
 Held-out suites: `configs/suites/p4v2_eval_{streams,contexts}.toml` (v1 and v2, both on the v2 profile store so only
 queue-awareness differs) and `p4v2_eval_{streams,contexts}_bgcap4.toml` (gate), seeds 13000 to 13004.
+
+## Held-out result
+
+Method as planned above: seeds 13000 to 13004, identical arrivals per seed across policies, one run at a time under an
+`rlock` timing claim, the v1 and v2 rules both on the v2 profile store so only queue-awareness differs. Two runs were
+added after the first held-out numbers were seen and are not pre-registered: a static gate with background batch 2
+(matched background work) and the critical stream alone (the floor, `configs/scenarios/p4_units2_critical_only.toml`,
+the same seeded critical arrivals). Raw runs are in `~/archives/gpulab/p4v2_eval_2026-12-25`; `scripts/p4v2_report.py`
+recomputes the table.
+
+Critical miss percent, median with min to max over seeds, and background samples per second:
+
+| Mode | Policy | Critical miss % | Background samples/s |
+|---|---|---|---|
+| streams | floor, no background work (3 of 5 seeds) | 4.6 (3.2 to 9.4) | 0 |
+| streams | gate, background batch 4 | 10.9 (5.6 to 13.3) | 109.0 |
+| streams | gate, background batch 2 | 4.3 (2.8 to 7.4) | 87.3 |
+| streams | interference v1 | 24.1 (22.4 to 25.2) | 115.4 |
+| streams | interference v2, budget 0.05 | 7.7 (5.2 to 12.5) | 90.1 |
+| contexts | floor, no background work | 4.6 (1.1 to 5.2) | 0 |
+| contexts | gate, background batch 4 | 8.9 (7.0 to 11.8) | 110.6 |
+| contexts | gate, background batch 2 | 5.8 (3.3 to 6.7) | 87.2 |
+| contexts | interference v1 (4 of 5 seeds) | 33.8 (32.4 to 35.2) | 118.0 |
+| contexts | interference v2, budget 0.20 | 19.8 (15.0 to 21.0) | 111.6 |
+
+Findings:
+1. **The queue-aware rule fixes most of v1's problem but does not beat a static gate at matched background work.** In
+   streams it cuts misses from 24.1% to 7.7%, but the gate with background batch 2 keeps about the same background rate
+   (87 against 90) with 4.3% misses, lower in 4 of 5 seeds. In contexts the rule misses 19.8% against 8.9% for the gate
+   with batch 4 at the same background rate (111.6 against 110.6), higher in all 5 seeds.
+2. **A background batch of 2 reaches the floor.** The gate with batch 2 misses 4.3% (streams) and 5.8% (contexts)
+   against floors of 4.6% and 4.6%: what remains is critical requests queuing behind the critical model's own batches,
+   which no background policy removes. The price is about 20% less background work than batch 4.
+3. **The rule loses by starting background work beside active critical work.** In streams 98% of its background batches
+   had size 2, the control's size, yet it missed 7.7% against 4.3%; in contexts 96% had size 4, the gate's size, with
+   19.8% against 8.9%. About 450 (streams) and 750 (contexts) background batches were started next to critical work.
+   They bought 1 to 3% more background throughput and cost 3 to 11 points of misses. Same batch size on both sides, so
+   the difference is the co-run starts (observed); that they delay the critical queue is the inferred mechanism.
+4. **The budget rarely bound in streams.** Of 5571 background dispatches, 3500 were idle admissions whose exposure was
+   over the budget at every profiled size and went through under `when_exposed = admit`. `hold` was never calibrated and
+   would starve background work, so the budget tunes only the co-run decisions.
+5. **v1 is worse on the v2 store in contexts** (33.8%) than on the first store and seeds (25.2%), so the v1 figure here
+   is not comparable with `p4_evaluation.md`; the store gained smaller background sizes the worst-case rule handles
+   poorly. It is kept as the v1 reference for the v2 comparison only.
+
+Data quality and corrections. Runs rejected by the generator-lag gate (p99 lag 3.9 to 5.0 ms against 2.5 ms; normal runs
+sit near 0.1 ms) were re-run on the same seeds and the rejected directories are kept as `.attempt-*`: contexts v2 seed
+13004 and streams floor seeds 13000 and 13001. Contexts v1 seed 13002 was rejected twice and is left out (4 of 5); the
+streams floor stays at 3 of 5 until its re-run. One streams control run (seed 13003) slowed 2.3 times partway through
+(no other run exceeded 1.3), was set aside as `.attempt-1-suspect-midrun-slowdown` and re-run; the GPU telemetry under
+WSL2 returns no clocks or temperature, so throttling cannot be excluded. Two of my own mistakes were caught late and
+fixed: the first contexts held-out suite pointed at the streams config, so those runs were in the wrong mode and are
+kept as `p4v2_eval_contexts.WRONG-streams-config`; the first contexts batch 2 control ran with batch 4
+(`.WRONG-cap-4`). Suites can now declare `expect_mode` and `expect_background_max_samples` and fail to load when the
+config disagrees. Some timed runs overlapped small unclaimed work from other sessions (a download, a client); the lag
+gate rejects the visible cases, milder noise stays.
+
+Limits. One scenario (smooth Poisson critical traffic at one load, one deadline) on one GPU; real critical traffic is
+burstier, which raises the floor and makes co-run starts riskier. The batch 2 control was chosen after seeing held-out
+numbers, so the final campaign must pick its static cap on calibration seeds. Calibration used 3 seeds, so the budget
+choice is noisy. Profiles describe this device only.
+
+Consequence: P4 acceptance is met (real profiles, decisions use them, held-out comparisons, fallback; no requirement to
+beat the baseline). The `interference` policy stays supported and configurable, but the baseline to beat in P5 is the
+strict gate with a small calibrated background cap, and co-run admission becomes an explicit, separately measured
+control (ADR 005). Where the original claim should hold, as a hypothesis not tested here: a device with spare compute
+beside a critical batch (a larger GPU, MPS or SM reservation), or critical batches that are short against their
+deadline, would make co-run starts cheap; on this GPU a critical batch takes about 21 ms of a 50 ms deadline and fills
+the device.
+
