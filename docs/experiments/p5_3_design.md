@@ -26,8 +26,19 @@ floor at 36/s. Streams mode only at first; contexts follows if the streams resul
 6. Ablation: the same controller with a slower restore (`exit_low_ticks` 8 and `cooldown_ms` 6000), to measure what the
    restore probing costs.
 
-**What would count as a win:** at least as much background throughput as the baseline cap with a lower miss ratio in most
-seed blocks, or clearly more background throughput at a miss ratio within 1 point. Anything else is reported as it is.
+**What would count as a win (thresholds fixed here, computed by `scripts/p5_3_report.py --verdict`):** compared with the
+baseline cap on the same seed blocks, a policy
+- **wins on safety** if its background throughput is within 1% of the baseline's or higher in every block, and its miss
+  ratio is lower in more than half the blocks and not higher by more than 0.5 points in any;
+- **wins on throughput** if its median background throughput is at least 5% above the baseline's and its median miss ratio
+  is no more than 1 point above;
+- **loses** if its median miss ratio is more than 1 point above the baseline's and its median background throughput is not
+  at least 5% above, or if its median background throughput is more than 5% below with no lower miss ratio;
+- is a **different operating point** if its median background throughput is more than 5% below the baseline's and its
+  median miss ratio is lower (less work for fewer misses; neither wins);
+- otherwise **no clear difference**.
+With five seeds these are descriptions of the observed blocks, not significance tests; the min to max ranges are reported
+beside them. Anything else is reported as it is.
 
 **Steady-grid result and the decisions it forced (recorded before any held-out run).** The grid (`~/archives/gpulab/p5_3_cal_2026-12-26`,
 two seeds per cell) gave, by rule 1: cap 8 at 15/s with 80 ms (0.6% floor, cap 8 misses 1.4% at 120 background samples per
@@ -50,3 +61,16 @@ condition rule 2 asks for, and the phased scenario is 15, 36, 15 requests per se
 4. Held-out cells: phased (caps 2, 4, 8, adaptive, adaptive-slow, plus the critical-only floor) and heavy steady (caps 2, 4,
    8, adaptive), five seeds each (15000 to 15004 and 15100 to 15104). Streams mode only; contexts only if streams is clean
    and a later review thinks it adds information.
+
+**Phased calibration (recorded before the held-out runs).** The first phased calibration (seeds 14500 and 14501,
+`~/archives/gpulab/p5_3_cal_2026-12-26/p5_3_cal_phased`) overlapped my own integration-test run on the machine, and its
+first seed block read 4 to 5% missed at every cap against 1 to 2% in the second block. Following the project rule that a
+disturbed run is re-run and not averaged, it was repeated on fresh seeds (14502 and 14503, `p5_3_cal_phased2`, machine
+quiet). The clean result: misses 0.6% (cap 2), 1.0% (cap 4), 0.7% (cap 8) and background throughput 64, 81 and 89 samples
+per second. By rule 1 the baseline cap for the phased scenario is **cap 8**: the whole-run miss ratio stays inside the
+floor-plus-2 band at the top rung, because the busy phase is only a third of the run. Consequences, stated now: (a) the
+fixed baseline for the phased scenario is the top cap, so adaptive can win on misses (by protecting in the busy phase) but not
+on background throughput, which it can only match or lose; (b) cap 4, the best cap in the heavy steady scenario, is a worse
+fixed choice here (about 9% less background) and is reported as such; (c) the heavy steady scenario is where a fixed top
+cap fails (6.9% missed in calibration) and where the controller must protect, so it is the cleaner test of the mechanism.
+The first calibration block is kept on disk, labelled disturbed, and excluded from every decision.

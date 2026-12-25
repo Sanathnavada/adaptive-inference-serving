@@ -42,6 +42,22 @@ def load(roots):
     return cells
 
 
+def verdict(dm, db):
+    """dm: per-block miss difference in points (policy minus baseline); db: per-block background difference in percent.
+    The thresholds are the ones fixed in docs/experiments/p5_3_design.md before the held-out runs."""
+    n = len(dm)
+    med_m, med_b = statistics.median(dm), statistics.median(db)
+    if all(b >= -1.0 for b in db) and sum(d < 0 for d in dm) > n / 2 and all(d <= 0.5 for d in dm):
+        return "wins on safety"
+    if med_b >= 5.0 and med_m <= 1.0:
+        return "wins on throughput"
+    if (med_m > 1.0 and med_b < 5.0) or (med_b < -5.0 and not med_m < 0):
+        return "loses"
+    if med_b < -5.0:
+        return "different operating point: less background work for fewer misses"
+    return "no clear difference"
+
+
 def pick_baseline(rows_by_label, floor_percent):
     caps = {label: [r for r in rows if r["status"] == "complete"] for label, rows in rows_by_label.items()
             if re.fullmatch(r"cap\d+", label)}
@@ -61,6 +77,7 @@ def main():
     ap.add_argument("roots", nargs="+")
     ap.add_argument("--floor", action="append", default=[], metavar="scenario=percent")
     ap.add_argument("--baseline", action="append", default=[], metavar="scenario=label")
+    ap.add_argument("--verdict", action="store_true", help="classify each policy against the baseline by the rules fixed in docs/experiments/p5_3_design.md")
     args = ap.parse_args()
     floors = {k: float(v) for k, v in (x.split("=") for x in args.floor)}
     fixed = dict(x.split("=") for x in args.baseline)
@@ -94,6 +111,8 @@ def main():
             db = [100 * (a["bg"] - b["bg"]) / b["bg"] if b["bg"] else 0.0 for a, b in pairs]
             print(f"  {label:18} vs {base}: miss {statistics.median(dm):+.1f} points (lower in {sum(d < 0 for d in dm)} of {len(dm)} seeds), "
                   f"background {statistics.median(db):+.1f}% (more in {sum(d > 0 for d in db)} of {len(db)} seeds)")
+            if args.verdict:
+                print(f"    verdict: {verdict(dm, db)}")
 
 
 if __name__ == "__main__":
