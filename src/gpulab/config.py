@@ -291,7 +291,8 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
 
 @dataclasses.dataclass(frozen=True)
 class PolicyEntry:
-    name: Literal["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced", "interference"]
+    name: Literal["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced", "interference",
+                  "controlled_gate"]
     pace_rate_samples_per_s: float | None = None
     pace_burst_samples: int = 8
     profile_path: str | None = None
@@ -302,6 +303,10 @@ class PolicyEntry:
     when_exposed: Literal["admit", "hold"] = "admit"
     miss_budget: float | None = None
     arrival_window_s: float = 10.0
+    control_cap_ladder: tuple[int, ...] = (2, 4, 8)
+    control_cap: int | None = None
+    control_credits: int = 1
+    control_window_s: float = 5.0
     label: str | None = None  # run directory name for this entry; needed when a policy appears more than once
 
 
@@ -316,12 +321,15 @@ class SuiteConfig:
     cooldown_s: float = 3.0
     expect_mode: str | None = None  # the run config's execution mode; a mismatch is a config error
     expect_background_max_samples: int | None = None  # the run config's background batch cap
+    max_retries: int = 2  # re-runs of a run invalidated only by generator lag or mid-run service drift (0 to 5)
 
 
 def load_suite(path: str | Path) -> SuiteConfig:
     suite = load_toml(SuiteConfig, path)
     if not suite.scenarios or not suite.policies or suite.repetitions < 1:
         raise ConfigError("suite: needs scenarios, policies and repetitions >= 1")
+    if not 0 <= suite.max_retries <= 5:
+        raise ConfigError(f"suite {suite.name}: max_retries must be within 0 to 5, got {suite.max_retries}")
     for p in suite.policies:
         if p.name == "paced" and not p.pace_rate_samples_per_s:
             raise ConfigError("suite: the paced policy needs pace_rate_samples_per_s")

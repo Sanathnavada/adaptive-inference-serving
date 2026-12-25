@@ -59,6 +59,30 @@ class Action:
 
 
 @dataclass(frozen=True, slots=True)
+class OfferedRequest:
+    """A request as the policy sees it when it is offered (before validation, so refused ones are seen too)."""
+    request_id: str
+    model_id: str
+    traffic_class: str
+    samples: int
+    deadline_ns: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    """A request's terminal outcome: `state` is the ledger state value (succeeded, failed, expired, canceled,
+    rejected). `dispatch_ns` is None when it never started."""
+    request_id: str
+    model_id: str
+    traffic_class: str
+    samples: int
+    deadline_ns: int | None
+    state: str
+    dispatch_ns: int | None
+    terminal_ns: int
+
+
+@dataclass(frozen=True, slots=True)
 class Defer:
     reason: str
     wake_ns: int | None = None
@@ -89,6 +113,14 @@ class Policy(Protocol):
         """A policy may lower the batch cap for a class (never raise it). None: no opinion. The reason is journaled."""
         ...
 
+    def on_offered(self, req: OfferedRequest, now_ns: int) -> None:
+        """Called for every offered request, accepted or not, before it is validated."""
+        ...
+
+    def on_terminal(self, out: Outcome) -> None:
+        """Called once for every request that reaches a terminal state, before the caller is notified."""
+        ...
+
 
 def _fifo_order(ps: list[Proposal]) -> list[Proposal]:
     return sorted(ps, key=lambda p: p.head_seq)
@@ -117,6 +149,12 @@ class _Base:
 
     def batch_cap(self, model_id: str, traffic_class: str) -> tuple[int | None, str] | None:
         return None
+
+    def on_offered(self, req: OfferedRequest, now_ns: int) -> None:
+        pass
+
+    def on_terminal(self, out: Outcome) -> None:
+        pass
 
     # -- shared pieces --
     def _order(self, ps: list[Proposal]) -> list[Proposal]:
@@ -302,6 +340,11 @@ class PolicyConfig:
     # (None keeps the worst-case rule). The arrival rate is measured over `arrival_window_s`.
     miss_budget: float | None = None
     arrival_window_s: float = 10.0
+    # `controlled_gate` only: the strict gate with a background batch cap and credits from a control state
+    control_cap_ladder: tuple[int, ...] = (2, 4, 8)  # background batch caps in samples, ascending
+    control_cap: int | None = None  # starting rung; None: the largest
+    control_credits: int = 1  # background batches a device may run at once (the limit and the starting value)
+    control_window_s: float = 5.0  # measurement window for the window statistics
     label: str | None = None  # suite runs only: names the run directory when one policy appears with several settings
 
 
@@ -326,4 +369,10 @@ def make_policy(cfg: PolicyConfig, costs: SoloCosts | None = None) -> Policy:
                               round(cfg.safety_margin_ms * 1e6))
         return InterferencePolicy(protected, costs, cfg.when_exposed, miss_budget=cfg.miss_budget,
                                   arrival_window_ns=round(cfg.arrival_window_s * NS))
+    if cfg.name == "controlled_gate":
+        from gpulab.serving.controller import ControlLimits, ControlState, ControlledGate
+
+        limits = ControlLimits(tuple(cfg.control_cap_ladder), cfg.control_credits)
+        state = ControlState.initial(limits, cfg.control_cap, None, 0)
+        return ControlledGate(limits, state, round(cfg.control_window_s * NS), costs)
     raise ValueError(f"unknown policy {cfg.name!r}")

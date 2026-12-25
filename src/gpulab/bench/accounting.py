@@ -73,6 +73,45 @@ def _summarize_group(rows: list[RequestRow], w: Window) -> dict:
     return out
 
 
+def service_drift(run: DerivedRun, w: Window, window_ns: int = 5 * NS, min_per_window: int = 8,
+                  limit_ratio: float = 1.25) -> dict:
+    """Did the device itself change speed during the run? Only critical batches that ran with no other batch on the
+    same device are used ("clean" batches), because their service time depends on the device and not on what the
+    policy chose to run beside them: with background work co-running, healthy runs already vary by up to 1.7 times
+    between windows. Clean batches are grouped by dispatch time into `window_ns` windows; the ratio is the largest
+    window median over the smallest. Healthy runs stayed within 1.12 and a run that lost speed mid-run reached 1.45
+    (P4 and P5.0 data, `docs/experiments/p5_scenario_calibration.md`), so a ratio above `limit_ratio` invalidates the
+    run's timing. Windows with fewer than `min_per_window` clean batches are skipped; fewer than three usable windows
+    leave the ratio unknown, which never invalidates a run."""
+    spans: dict[str | None, list[tuple[int, int, str]]] = {}
+    for batch_id, b in run.batches.items():
+        rows = [run.rows[r] for r in b["request_ids"] if r in run.rows]
+        if not rows or any(r.state is not S.SUCCEEDED or r.terminal_ns is None for r in rows):
+            continue
+        device = (b.get("worker") or {}).get("device_uuid")
+        spans.setdefault(device, []).append((b["dispatch_ns"], max(r.terminal_ns for r in rows), batch_id))
+    by_window: dict[int, list[float]] = {}
+    for items in spans.values():
+        items.sort()
+        latest_end = 0
+        for i, (start, end, batch_id) in enumerate(items):
+            alone = latest_end <= start and (i + 1 == len(items) or items[i + 1][0] >= end)
+            latest_end = max(latest_end, end)
+            first = run.rows[run.batches[batch_id]["request_ids"][0]]
+            if alone and first.traffic_class == "critical" and w.measure_start_ns <= start < w.measure_end_ns \
+                    and end <= w.cutoff_ns:
+                by_window.setdefault((start - w.measure_start_ns) // window_ns, []).append((end - start) / 1e6)
+    medians = [(k, quantile(sorted(v), 0.5), len(v)) for k, v in sorted(by_window.items()) if len(v) >= min_per_window]
+    out = {"window_s": window_ns / NS, "usable_windows": len(medians), "limit_ratio": limit_ratio,
+           "smallest_ms": None, "largest_ms": None, "ratio": None, "exceeded": False,
+           "window_medians_ms": [round(m, 2) for _, m, _ in medians]}
+    if len(medians) >= 3:
+        low, high = min(m for _, m, _ in medians), max(m for _, m, _ in medians)
+        out.update(smallest_ms=round(low, 2), largest_ms=round(high, 2), ratio=round(high / low, 3),
+                   exceeded=high > limit_ratio * low)
+    return out
+
+
 def summarize(run: DerivedRun, w: Window, execution_kind: str) -> dict:
     cohort = [r for r in run.rows.values()
               if w.measure_start_ns <= (r.intended_ns if r.intended_ns is not None else r.offered_ns) < w.measure_end_ns]

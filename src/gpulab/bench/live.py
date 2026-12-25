@@ -8,7 +8,7 @@ import time
 from importlib import metadata
 from pathlib import Path
 
-from gpulab.bench.accounting import NS, Window, summarize
+from gpulab.bench.accounting import NS, Window, service_drift, summarize
 from gpulab.bench.clients import LoopbackHttpIngress
 from gpulab.bench.producer import ArrivalProducer
 from gpulab.bench.run import request_from_arrival
@@ -246,7 +246,8 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
         "closed_loop_submitted": closed.submitted, "closed_loop_error": None if closed.error is None else repr(closed.error),
         "interrupted_by": interrupted_by, "profile_state": svc.profile_state,
     }
-    problems = []
+    problems: list[str] = []
+    timing_problems: list[str] = []  # outside disturbances a re-run can clear; any other problem is never retried
     if policy.name == "interference" and not svc.profile_state.startswith("loaded:"):
         problems.append(f"the interference policy had no usable profile ({svc.profile_state}): "
                         "it ran as a strict gate, so this is not an interference-policy result")
@@ -267,9 +268,18 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
     if quality["generator_late_fraction"] and (quality["generator_late_fraction"] > 0.01
                                                or quality["generator_lag_p99_ms"] * 1e6 > lag_threshold_ns):
         problems.append("generator lag above threshold: latency comparison invalid")
+        timing_problems.append(problems[-1])
     run = derive_run(load_events(out / "events.jsonl"))
     problems += run.problems
     summary = summarize(run, window, cfg.execution_kind)
+    drift = service_drift(run, window)
+    quality["service_drift"] = drift
+    if drift["exceeded"] and not interrupted_by:
+        problems.append(f"device speed changed within the run (clean critical batches: largest {drift['window_s']:g} s "
+                        f"window median {drift['ratio']:.2f} times the smallest, limit {drift['limit_ratio']}): "
+                        f"timing invalid")
+        timing_problems.append(problems[-1])
+    quality["invalid_for_timing_only"] = bool(problems) and len(problems) == len(timing_problems)
     if policy.name == "paced" and policy.pace_rate_samples_per_s:
         bg = summary["classes"].get("background")  # delivered rate over target; capped by the offered background load
         quality["pace_target_samples_per_s"] = policy.pace_rate_samples_per_s

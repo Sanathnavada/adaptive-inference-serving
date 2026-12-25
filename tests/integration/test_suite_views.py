@@ -1,9 +1,11 @@
 import csv
 import dataclasses
+import itertools
 import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from gpulab.bench.matrix import calibrate_pace, run_suite
@@ -101,3 +103,61 @@ class PaceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryTest(unittest.TestCase):
+    """The suite re-runs a run that was invalid only for a timing disturbance, keeps each failed attempt, and never
+    retries any other kind of invalidity."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        base = load_suite(ROOT / "configs/suites/fake_smoke.toml")
+        self.suite = dataclasses.replace(base, scenarios=base.scenarios[:1], policies=base.policies[:1], repetitions=1,
+                                         cooldown_s=0.0, max_retries=2)
+        self.calls = 0
+
+    def fake_execute(self, outcomes):
+        def execute(cfg, scenario, registry, seed, run_dir, policy, solo, live):
+            status, reason, timing_only = outcomes[min(self.calls, len(outcomes) - 1)]
+            self.calls += 1
+            run_dir.mkdir(parents=True)
+            (run_dir / "manifest.json").write_text(json.dumps({
+                "status": status, "invalidation_reason": reason, "quality": {"invalid_for_timing_only": timing_only}}))
+        return execute
+
+    def run_with(self, outcomes):
+        import gpulab.bench.matrix as matrix
+        with mock.patch.object(matrix, "_execute", self.fake_execute(outcomes)), \
+                mock.patch.object(matrix.time, "time", side_effect=itertools.count(1000)):
+            return run_suite(self.suite, self.tmp / "s")[0]
+
+    def test_a_timing_invalid_run_is_rerun_and_the_attempt_kept(self):
+        entry = self.run_with([("invalid", "generator lag above threshold: latency comparison invalid", True),
+                               ("complete", None, False)])
+        self.assertEqual((entry["status"], entry["attempts"], self.calls), ("complete", 2, 2))
+        self.assertEqual(entry["retried_for"], ["generator lag above threshold: latency comparison invalid"])
+        self.assertEqual(len(list((self.tmp / "s").glob("*.attempt-*-timing"))), 1)
+
+    def test_retries_are_bounded(self):
+        entry = self.run_with([("invalid", "critical service time drifted", True)])
+        self.assertEqual((entry["status"], entry["attempts"], self.calls), ("invalid", 3, 3))
+        self.assertEqual(len(list((self.tmp / "s").glob("*.attempt-*-timing"))), 2)
+
+    def test_other_invalid_causes_are_never_retried(self):
+        entry = self.run_with([("invalid", "scheduler thread crashed", False)])
+        self.assertEqual((entry["status"], self.calls), ("invalid", 1))
+        self.assertNotIn("attempts", entry)
+
+    def test_zero_retries_keeps_the_old_behavior(self):
+        self.suite = dataclasses.replace(self.suite, max_retries=0)
+        entry = self.run_with([("invalid", "generator lag above threshold", True)])
+        self.assertEqual((entry["status"], self.calls), ("invalid", 1))
+
+    def test_retry_bound_is_validated(self):
+        from gpulab.config import load_suite as load
+        bad = self.tmp / "bad.toml"
+        text = (ROOT / "configs/suites/fake_smoke.toml").read_text()
+        bad.write_text(text + "\nmax_retries = 9\n" if "[[policies]]" not in text else text.replace("[[policies]]", "max_retries = 9\n\n[[policies]]", 1))
+        with self.assertRaisesRegex(ConfigError, "max_retries must be within 0 to 5"):
+            load(bad)

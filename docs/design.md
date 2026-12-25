@@ -197,6 +197,7 @@ Dispatch decisions triggered by arrivals, completions, timer, controller transit
 | `uncontrolled` | dispatch any ready head into available slots; least-work routing | Same worker/stream concurrency with no gates or co-run penalty. |
 | `static_gate` | EDF critical; refrain from new background if any compatible critical is pending or in-flight on candidate; no preemption | Recreates arrival-aware protection within common architecture. Global gate with one GPU, per-device with two; define pending eligibility from registry. |
 | `paced` | same queue and routing as uncontrolled; background token bucket with calibrated rate | Work-matched timing control, no critical-aware gates. |
+| `controlled_gate` | `static_gate` with the background batch cap and per-device background credits taken from an immutable, versioned control state | The actuator the adaptive controller drives; with a fixed state it equals `static_gate` at that cap. |
 | `interference` | profile-aware candidate scoring with bounded slots; do not change control parameters over run | Isolate benefit of estimates and co-location choice. |
 | `adaptive` | same interference policy + feedback controls (§8) | Full system. Include static tuned variant and controller ablations. |
 

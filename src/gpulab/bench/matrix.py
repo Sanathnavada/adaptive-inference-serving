@@ -114,12 +114,23 @@ def run_suite(suite: SuiteConfig, out_dir: str | Path, solo=None) -> list[dict]:
         else:
             if run_dir.exists():  # never overwrite: a stale or invalid attempt is kept under a new name
                 run_dir.rename(out / f"{spec.run_name}.attempt-{int(time.time())}")
-            try:
-                _execute(cfg, scenario, registry, spec.seed, run_dir, spec.policy, solo, getattr(suite, "live", False))
-                entry["status"] = json.loads((run_dir / "manifest.json").read_text())["status"]
-            except Exception as exc:  # noqa: BLE001 - one broken run must not hide the others
-                entry["status"], entry["error"] = "error", f"{type(exc).__name__}: {exc}"
-            time.sleep(suite.cooldown_s)
+            retried: list[str] = []
+            for attempt in range(suite.max_retries + 1):
+                try:
+                    _execute(cfg, scenario, registry, spec.seed, run_dir, spec.policy, solo, getattr(suite, "live", False))
+                    manifest = json.loads((run_dir / "manifest.json").read_text())
+                    entry["status"] = manifest["status"]
+                except Exception as exc:  # noqa: BLE001 - one broken run must not hide the others
+                    entry["status"], entry["error"] = "error", f"{type(exc).__name__}: {exc}"
+                    break
+                time.sleep(suite.cooldown_s)
+                timing_only = (manifest.get("quality") or {}).get("invalid_for_timing_only") is True
+                if entry["status"] != "invalid" or not timing_only or attempt == suite.max_retries:
+                    break
+                retried.append(manifest.get("invalidation_reason") or "")  # kept as an attempt, never hidden
+                run_dir.rename(out / f"{spec.run_name}.attempt-{int(time.time())}-timing")
+            if retried:
+                entry["attempts"], entry["retried_for"] = len(retried) + 1, retried
         index.append(entry)
         (out / "index.json").write_text(json.dumps(index, indent=2, sort_keys=True) + "\n")
     return index

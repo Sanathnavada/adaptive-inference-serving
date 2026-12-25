@@ -21,8 +21,10 @@ against such controllers, so that comparison is this project's to make. These ar
    against the strict gate at the same cap, off unless a profile shows a co-run benefit on the device.
 3. P5 reports miss rate against background throughput across caps (2, 4, 8) per mode, plus the critical-only floor,
    because one matched pair of points can mislead.
-4. Harness quality gates are added in P5.1: a mid-run service-time drift gate and bounded automatic re-runs of
-   generator-lag rejections, each recorded as an attempt.
+4. Harness quality gates are added in P5.1: a mid-run device-speed drift gate and bounded automatic re-runs of
+   generator-lag rejections, each recorded as an attempt. The drift gate compares critical batches that ran alone on
+   their device, because the critical service time of all batches varies up to 1.7 times between windows in healthy
+   runs (`docs/experiments/p5_1_gate_checks.md`).
 
 ## Review findings (phase review at the end of P4)
 

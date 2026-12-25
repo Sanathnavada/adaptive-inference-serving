@@ -12,7 +12,8 @@ from gpulab.errors import LedgerError
 from gpulab.runtime.models import ModelRegistry
 from gpulab.serving.batching import BatchLimits, Proposal, Wait, plan_batch
 from gpulab.serving.ledger import Ledger, LedgerEntry
-from gpulab.serving.policies import Action, DeviceView, Policy, SlotView, Snapshot, SoloCosts
+from gpulab.serving.policies import (Action, DeviceView, OfferedRequest, Outcome, Policy, SlotView, Snapshot,
+                                     SoloCosts)
 from gpulab.serving.queueing import Queued, QueueSet
 from gpulab.types import Batch, Completion, RequestState, Request, Result, SlotKey
 
@@ -101,6 +102,8 @@ class Scheduler:
         """Offer, validate and admit one request. Every outcome is recorded in the ledger."""
         self.ledger.offer(req, now)
         rid = req.request_id
+        self.policy.on_offered(OfferedRequest(rid, req.model.model_id, req.traffic_class.value, req.samples,
+                                              req.deadline_ns), now)
         try:
             spec = self.registry.get_spec(req.model.model_id)
         except KeyError:
@@ -131,8 +134,12 @@ class Scheduler:
             self._notify(request_id, None)
 
     def _notify(self, rid: str, result: Result | None) -> None:
+        entry = self.ledger.get(rid)
+        req = entry.request
+        self.policy.on_terminal(Outcome(rid, req.model.model_id, req.traffic_class.value, req.samples, req.deadline_ns,
+                                        entry.state.value, entry.dispatch_ns, entry.terminal_ns))
         if self.on_terminal is not None:
-            self.on_terminal(self.ledger.get(rid), result)
+            self.on_terminal(entry, result)
 
     # ---- completions and failures ----
     def on_completion(self, comp: Completion, now: int) -> None:

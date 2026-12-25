@@ -39,7 +39,10 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run one scenario against the config's backend")
     run.add_argument("--policy", default="fifo_serial",
                      choices=["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced",
-                              "interference"])
+                              "interference", "controlled_gate"])
+    run.add_argument("--control-cap", type=int, help="controlled_gate: starting background batch cap, a rung of "
+                                                    "the cap ladder (default the largest)")
+    run.add_argument("--control-credits", type=int, default=1, help="controlled_gate: background batches a device may run at once")
     run.add_argument("--pace-rate", type=float, help="background samples/s for the paced policy")
     run.add_argument("--profile-store", help="interference policy: profile store from `gpulab profile`")
     run.add_argument("--critical-model", help="interference policy: the critical model it defends")
@@ -137,7 +140,8 @@ def main(argv: list[str] | None = None) -> int:
                                critical_model_id=args.critical_model, critical_samples=args.critical_samples,
                                critical_deadline_ms=args.critical_deadline_ms, safety_margin_ms=args.safety_margin_ms,
                                when_exposed=args.when_exposed, miss_budget=args.miss_budget,
-                               arrival_window_s=args.arrival_window_s)
+                               arrival_window_s=args.arrival_window_s, control_cap=args.control_cap,
+                               control_credits=args.control_credits)
             if cfg.execution_kind == "cpu_fake" and not (args.live or args.ingress == "http"):
                 summary = run_fake(cfg, scenario, registry, seed, args.out, policy=pol)
             else:

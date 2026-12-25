@@ -21,5 +21,9 @@ class ValidationError(GpuLabError):
     """A run directory failed consistency validation."""
 
 
+class ControlError(GpuLabError):
+    """Invalid controller limits or state, or the controller's measurement bounds exceeded."""
+
+
 class ProfileError(GpuLabError):
     """A profile is unusable for this device, mode or model set: wrong fingerprint, bad schema, failed run."""
