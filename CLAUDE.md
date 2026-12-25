@@ -214,5 +214,5 @@ Pace calibration is implemented and checked on the real GPU with closed-loop bac
 gated rate (0.99 to 1.06), within 5% in 2 of 3 seed blocks, so the strict per-block rule is not yet met (the gated
 rate itself varies about 7% across seeds). P4 is built and unit and integration tested: profile runner and store (66 records, 3 repeats per cell, repeat spread
 1.1% median on a quiet machine), `serving/estimates.py`, the `interference` policy with a background batch quantum,
-`select-mode` and `profile-check`. The held-out comparison on the GPU (`configs/suites/p4_eval_*.toml`) has not run yet.
+`select-mode` and `profile-check`. The held-out GPU comparison ran (40 runs, 5 seeds, `docs/experiments/p4_evaluation.md`): the profile predicts service time well (p50 error 1 to 7%), but the first interference rule misses about 25% of critical deadlines against 8% for a static gate with background batch 4, because it ignores critical queueing. A queue-aware rule is next, tuned on new calibration seeds and evaluated on new held-out seeds.
 Open items: CUDA graph and nsys work (native Linux only).
