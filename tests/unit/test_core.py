@@ -5,7 +5,7 @@ from pathlib import Path
 
 from gpulab.clocks import FakeClock
 from gpulab.config import (ConfigError, RunConfig, ScenarioConfig, build, fingerprint, load_run_config, load_scenario,
-                           validate_run_config, validate_scenario)
+                           load_suite, validate_run_config, validate_scenario)
 from gpulab.runtime.models import ModelRegistry
 from gpulab.types import InputSpec
 
@@ -73,6 +73,35 @@ class ConfigTest(unittest.TestCase):
         for sc in (bad_closed, no_deadline, bad_window):
             with self.assertRaises(ConfigError):
                 validate_scenario(sc)
+
+
+class SuiteTest(unittest.TestCase):
+    SUITE = """name = "s"
+config = "c.toml"
+scenarios = ["x.toml"]
+[[policies]]
+name = "interference"
+{fields}
+"""
+
+    def load(self, fields: str):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "s.toml"
+            path.write_text(self.SUITE.format(fields=fields))
+            return load_suite(path)
+
+    def test_interference_policy_needs_a_profile_and_the_critical_workload(self):
+        full = 'profile_path = "p.json"\ncritical_model_id = "m"\ncritical_samples = 16\ncritical_deadline_ms = 50.0'
+        self.assertEqual(self.load(full).policies[0].critical_samples, 16)
+        for missing in ("profile_path", "critical_model_id", "critical_samples", "critical_deadline_ms"):
+            partial = "\n".join(line for line in full.splitlines() if not line.startswith(missing))
+            with self.assertRaisesRegex(ConfigError, "interference policy needs"):
+                self.load(partial)
+
+    def test_shipped_evaluation_suites_load(self):
+        root = Path(__file__).resolve().parents[2]
+        for name in ("p4_eval_streams", "p4_eval_streams_bgcap4", "p4_eval_contexts", "p4_eval_contexts_bgcap4"):
+            self.assertEqual(load_suite(root / f"configs/suites/{name}.toml").seed_base, 11000)
 
 
 class RegistryTest(unittest.TestCase):

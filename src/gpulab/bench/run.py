@@ -47,6 +47,8 @@ def run_fake(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
     if any(t.closed_loop for t in scenario.traffic):
         raise ConfigError("run_fake does not simulate closed-loop streams; use the live runner")
     pol_cfg = PolicyConfig(policy) if isinstance(policy, str) else policy
+    if pol_cfg.name == "interference":
+        raise ConfigError("the interference policy needs measured profiles; run it with the live runner (--live)")
     fake = fake or FakeWorkerSpec.default()
     solo = SoloCosts({m: (c.base_ns, c.per_sample_ns) for m, c in fake.costs.items()})
     try:

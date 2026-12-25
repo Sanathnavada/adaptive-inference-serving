@@ -9,11 +9,13 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass
+from importlib import metadata
 from pathlib import Path
 
 from gpulab.config import DeviceConfig, RunConfig
-from gpulab.errors import GpuLabError, LedgerError
+from gpulab.errors import GpuLabError, LedgerError, ProfileError
 from gpulab.observe.journal import Journal
+from gpulab.profile.store import ProfileStore, priority_label, read_device_fingerprint
 from gpulab.runtime.models import ModelRegistry
 from gpulab.runtime.supervisor import Supervisor, WorkerHandle
 from gpulab.runtime.transport import BURN, COMPLETE, ERROR, EXECUTE
@@ -70,6 +72,7 @@ class InferenceService:
         self._thread: threading.Thread | None = None
         self.origin_ns = 0
         self.devices: dict[str, dict] = {}
+        self.profile_state = "not_applicable"
         self.journal: Journal | None = None
         self.ledger: Ledger | None = None
         self.sched: Scheduler | None = None
@@ -143,8 +146,34 @@ class InferenceService:
             for h in handles:
                 for sid in h.spec.slot_ids:
                     self._route[(uuid, sid)] = h
+        self._bind_profile(policy)
         self._thread = threading.Thread(target=self._loop, name="scheduler", daemon=True)
         self._thread.start()
+
+    def _bind_profile(self, policy) -> None:
+        """Give a profile-aware policy its cost model. A missing, unreadable or foreign profile is not an error here:
+        the policy falls back to the strict gate rule, the reason is journaled and kept in `profile_state`, and a
+        benchmark run that needed the profile is marked invalid."""
+        if not hasattr(policy, "bind_cost_model"):
+            return
+        cost, state = None, "fallback:no profile_path configured"
+        if self.policy_cfg.profile_path:
+            try:
+                torch_version = metadata.version("torch") if self.cfg.execution_kind == "real_cuda" else ""
+                prints = {read_device_fingerprint(u, self.cfg.execution_kind, torch_version) for u in self.devices}
+                if len(prints) != 1:
+                    raise ProfileError(f"{len(prints)} different device fingerprints; one profile covers one device type")
+                store = ProfileStore.load(Path(self.policy_cfg.profile_path).expanduser(), prints.pop())
+                sp = self.cfg.stream_priority
+                cost = store.cost_model(self.cfg.mode, self.cfg.fixture_mode,
+                                        priority_label({"critical": sp.critical, "background": sp.background}
+                                                       if self.cfg.mode == "streams" else {}))
+                state = f"loaded:{store.content_hash[:12]}"
+            except ProfileError as exc:
+                state = f"fallback:{exc}"
+        policy.bind_cost_model(cost, state)
+        self.profile_state = state
+        self.journal.append("profile_bound", self.now_ns(), data={"state": state[:500]})
 
     def burn_in(self, seconds: float) -> None:
         """Run the workers' GPU keepalive and wait for it. Call before the measured window, never during it."""

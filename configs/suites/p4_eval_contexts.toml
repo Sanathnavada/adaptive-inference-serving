@@ -1,0 +1,22 @@
+# P4 held-out evaluation on the GTX 1650. Seeds 11000+ are disjoint from profiling (9000+), pace calibration and
+# screening (7000+). One execution mode per suite; the tuned static baseline lives in the *_bgcap4 suites.
+name = "p4_eval_contexts"
+config = "configs/local_contexts.toml"
+scenarios = ["configs/scenarios/p4_units2.toml"]
+repetitions = 5
+seed_base = 11000
+cooldown_s = 4.0
+
+[[policies]]
+name = "uncontrolled"
+
+[[policies]]
+name = "static_gate"
+
+[[policies]]
+name = "interference"
+profile_path = "~/archives/gpulab/profile_local_2026-12-25/profile.json"
+critical_model_id = "mobilenet_v3_large"
+critical_samples = 16
+critical_deadline_ms = 50.0
+safety_margin_ms = 2.0

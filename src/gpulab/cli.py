@@ -38,8 +38,16 @@ def main(argv: list[str] | None = None) -> int:
 
     run = sub.add_parser("run", help="run one scenario against the config's backend")
     run.add_argument("--policy", default="fifo_serial",
-                     choices=["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced"])
+                     choices=["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced",
+                              "interference"])
     run.add_argument("--pace-rate", type=float, help="background samples/s for the paced policy")
+    run.add_argument("--profile-store", help="interference policy: profile store from `gpulab profile`")
+    run.add_argument("--critical-model", help="interference policy: the critical model it defends")
+    run.add_argument("--critical-samples", type=int, help="interference policy: the critical physical batch size")
+    run.add_argument("--critical-deadline-ms", type=float, help="interference policy: the critical latency objective")
+    run.add_argument("--safety-margin-ms", type=float, default=2.0, help="interference policy: margin kept free")
+    run.add_argument("--when-exposed", choices=["admit", "hold"], default="admit",
+                     help="interference policy: background batch that cannot be made safe")
     run.add_argument("--live", action="store_true", help="cpu_fake configs: use real worker processes and clock")
     run.add_argument("--ingress", choices=["direct", "http"], default="direct",
                      help="http: the producer sends loopback HTTP requests to the serving app over the same service "
@@ -57,6 +65,27 @@ def main(argv: list[str] | None = None) -> int:
     matrix = sub.add_parser("matrix", help="run a suite of scenarios x policies x repetitions")
     matrix.add_argument("--suite", required=True)
     matrix.add_argument("--out", required=True)
+
+    profile = sub.add_parser("profile", help="measure solo and pair service times for every mode and build a profile store")
+    profile.add_argument("--profile", required=True, help="profile campaign config (configs/profiles/*.toml)")
+    profile.add_argument("--out", required=True, help="campaign directory (resumes if it already holds finished runs)")
+    profile.add_argument("--build-only", action="store_true", help="aggregate existing runs without running anything")
+
+    check = sub.add_parser("profile-check", help="compare a profile's predictions with held-out run directories")
+    check.add_argument("--store", required=True)
+    check.add_argument("--mode", required=True, help="execution mode the runs used")
+    check.add_argument("--placement", default="resident", choices=["host", "resident"])
+    check.add_argument("--priority", default="default")
+    check.add_argument("runs", nargs="+", help="held-out run directories (complete runs)")
+
+    select = sub.add_parser("select-mode", help="rank the profiled execution modes for a critical and background pair")
+    select.add_argument("--store", required=True, help="profile store from `gpulab profile`")
+    select.add_argument("--critical-model", required=True)
+    select.add_argument("--critical-samples", type=int, required=True)
+    select.add_argument("--critical-deadline-ms", type=float, required=True)
+    select.add_argument("--background-model", required=True)
+    select.add_argument("--background-samples", type=int, required=True)
+    select.add_argument("--margin-ms", type=float, default=2.0)
 
     calibrate = sub.add_parser("calibrate-pace", help="measure the gated background rate on calibration seeds and "
                                                       "print the pace_rate_samples_per_s for the suite")
@@ -101,7 +130,10 @@ def main(argv: list[str] | None = None) -> int:
             scenario = load_scenario(args.scenario)
             registry = ModelRegistry.load(cfg.model_registry)
             seed = scenario.seed_base if args.seed is None else args.seed
-            pol = PolicyConfig(args.policy, pace_rate_samples_per_s=args.pace_rate)
+            pol = PolicyConfig(args.policy, pace_rate_samples_per_s=args.pace_rate, profile_path=args.profile_store,
+                               critical_model_id=args.critical_model, critical_samples=args.critical_samples,
+                               critical_deadline_ms=args.critical_deadline_ms, safety_margin_ms=args.safety_margin_ms,
+                               when_exposed=args.when_exposed)
             if cfg.execution_kind == "cpu_fake" and not (args.live or args.ingress == "http"):
                 summary = run_fake(cfg, scenario, registry, seed, args.out, policy=pol)
             else:
@@ -147,6 +179,74 @@ def main(argv: list[str] | None = None) -> int:
         bad = [e for e in index if e["status"] not in {"complete", "reused"}]
         print(f"{len(index)} runs, {len(bad)} not complete; report at {args.out}/report.md")
         return 1 if bad else 0
+
+    if args.cmd == "profile":
+        from gpulab.config import load_profile_config
+        from gpulab.errors import GpuLabError
+        from gpulab.profile.runner import build_profile_store, plan_profile_runs, run_profile_campaign
+
+        try:
+            pc = load_profile_config(args.profile)
+            if not args.build_only:
+                planned, cut = plan_profile_runs(pc)
+                print(f"{len(planned)} runs planned" + (f" ({cut} more cut by max_runs)" if cut else ""), flush=True)
+                index = run_profile_campaign(pc, args.out)
+                bad = [e for e in index if e.get("status") not in {"complete", "reused", None}]
+                for e in bad:
+                    print(f"run {e['run']}: {e['status']} {e.get('error', '')}", file=sys.stderr)
+            path = build_profile_store(args.out)
+        except (GpuLabError, FileExistsError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"profile store: {path}")
+        return 0
+
+    if args.cmd == "profile-check":
+        from gpulab.errors import GpuLabError
+        from gpulab.profile.aggregate import observations_from_run
+        from gpulab.profile.evaluate import evaluate_predictions
+        from gpulab.profile.store import ProfileStore
+
+        try:
+            store = ProfileStore.inspect(args.store)
+            batches = [observations_from_run(r)[1] for r in args.runs]
+        except (GpuLabError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        rows, summary = evaluate_predictions(store.cost_model(args.mode, args.placement, args.priority), batches)
+        pct = lambda v: "n/a" if v is None else f"{100 * v:.1f}%"  # noqa: E731
+        for r in rows:
+            who = "alone" if r.partner is None else f"with {r.partner}x{r.partner_samples}"
+            print(f"{r.victim}x{r.victim_samples} {who}: {r.batches} batches, "
+                  + (f"p95 covered {pct(r.p95_coverage)}, p50 error {pct(r.median_rel_error_p50)}"
+                     + ("" if r.solo_only_rel_error_p50 is None
+                        else f" (solo-only prediction would be off by {pct(r.solo_only_rel_error_p50)})")
+                     if r.estimated else f"no usable estimate ({r.reason})"))
+        print(f"coverage {pct(summary['coverage'])} of {summary['batches']} batches; "
+              f"{summary['unclassified_partial_overlap']} partly overlapped batches fit no condition")
+        return 0
+
+    if args.cmd == "select-mode":
+        from gpulab.errors import GpuLabError
+        from gpulab.profile.select import Workload, rank_modes
+        from gpulab.profile.store import ProfileStore
+
+        try:
+            store = ProfileStore.inspect(args.store)
+        except GpuLabError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        w = Workload(args.critical_model, args.critical_samples, args.critical_deadline_ms, args.background_model,
+                     args.background_samples, args.margin_ms)
+        ranked = rank_modes(store, store.conditions(), w)
+        print(f"device {store.fingerprint.name} (profile {store.content_hash[:12]}); the mode set in config still wins")
+        for i, s in enumerate(ranked, 1):
+            numbers = ""
+            if s.background_corun_samples_per_s is not None:
+                how = ("one batch at a time" if s.mode == "serial" else "while sharing the GPU")
+                numbers = f"background {s.background_corun_samples_per_s:.0f} samples/s {how}; "
+            print(f"{i}. {s.mode}: {s.verdict}; {numbers}{s.reason}")
+        return 0
 
     if args.cmd == "calibrate-pace":
         from gpulab.bench.matrix import calibrate_pace

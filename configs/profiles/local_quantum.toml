@@ -1,0 +1,24 @@
+# Adds the small ResNet-50 sizes that a background batch quantum can choose from. Run into the same campaign
+# directory as local.toml: the run names are new, so earlier runs stay as they are.
+name = "profile_local_quantum"
+repeats = 3
+window_s = 8.0
+warmup_s = 2.0
+cooldown_s = 2.0
+seed_base = 9000
+
+[[models]]
+model_id = "resnet50"
+sizes = [1, 2]
+
+[[models]]
+model_id = "mobilenet_v3_large"
+sizes = [16]
+
+[[modes]]
+name = "streams"
+config = "configs/local_resident.toml"
+
+[[modes]]
+name = "contexts"
+config = "configs/local_contexts.toml"

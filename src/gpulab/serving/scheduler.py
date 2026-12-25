@@ -5,7 +5,7 @@ The driver owns time and transport. It passes `now` (run-relative ns) into every
 which must either take a batch for the named device slot or return False without any effect."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from gpulab.config import RunConfig
 from gpulab.errors import LedgerError
@@ -81,6 +81,7 @@ class Scheduler:
         self._batch_no = 0
         self._inflight: dict[str, tuple[_Device, int, Batch]] = {}
         self._wake_ns: int | None = None
+        self._cap_notes: dict[tuple[str, str], dict] = {}
 
     # ---- devices ----
     def add_device(self, uuid: str, generation: int, ready_models: list[str], slots: int,
@@ -214,7 +215,8 @@ class Scheduler:
             d.uuid, d.order, d.healthy, d.available_models(),
             tuple(SlotView(i, s.busy, s.batch.model.model_id if s.batch else None,
                            s.batch.requests[0].traffic_class.value if s.batch else None,
-                           s.batch.total_samples if s.batch else 0, s.dispatch_ns, s.bound_model, s.healthy)
+                           s.batch.total_samples if s.batch else 0, s.dispatch_ns, s.bound_model, s.healthy,
+                           s.batch.min_deadline_ns if s.batch else None)
                   for i, s in enumerate(d.slots)))
             for d in self.devices.values())
         queued: dict[tuple[str, str], tuple[int, int]] = {}
@@ -222,6 +224,19 @@ class Scheduler:
             items = self.queues.ordered(key)
             queued[key] = (len(items), sum(i.request.samples for i in items))
         return Snapshot(now, devs, queued, self.cfg.same_instance_overlap)
+
+    def _limits_for(self, model_id: str, cls: str) -> BatchLimits:
+        """The configured limits, lowered (never raised) by the policy's cap. The cap and why are journaled with
+        every dispatch of that queue, so a changed batch size is never silent."""
+        limits = self.limits[cls]
+        decision = self.policy.batch_cap(model_id, cls)
+        if decision is None:
+            self._cap_notes.pop((model_id, cls), None)
+            return limits
+        cap, reason = decision
+        applied = cap is not None and cap < limits.max_samples
+        self._cap_notes[(model_id, cls)] = {"cap_samples": cap, "cap_reason": reason, "cap_applied": applied}
+        return replace(limits, max_samples=cap) if applied else limits
 
     def dispatch(self, now: int) -> int:
         """Commit as many dispatches as policy and credits allow. Returns the number committed."""
@@ -231,8 +246,9 @@ class Scheduler:
             for key in self.queues.keys():
                 model_id, cls = key
                 spec = self.registry.get_spec(model_id)
-                est = self.solo.est(model_id, self.limits[cls].max_samples) or 0
-                plan = plan_batch(spec, self.queues.ordered(key), self.limits[cls], now, est)
+                limits = self._limits_for(model_id, cls)
+                est = self.solo.est(model_id, limits.max_samples) or 0
+                plan = plan_batch(spec, self.queues.ordered(key), limits, now, est)
                 if isinstance(plan, Wait):
                     wake = plan.wake_ns if wake is None else min(wake, plan.wake_ns)
                 elif plan is not None:
@@ -276,7 +292,8 @@ class Scheduler:
         self.ledger.dispatch(list(p.request_ids), batch.batch_id, batch.slot, now, decision_id=batch.decision_id,
                              data={"total_samples": p.total_samples, "policy": action.policy, "reason": action.reason,
                                    "flush": p.flush_reason, "model": p.model_id, "class": p.traffic_class,
-                                   "considered": list(action.considered)})
+                                   "considered": list(action.considered),
+                                   **self._cap_notes.get((p.model_id, p.traffic_class), {})})
         self.policy.on_commit(action, now)
         self.stats.dispatched_batches += 1
         return True

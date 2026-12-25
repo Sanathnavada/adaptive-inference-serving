@@ -1,0 +1,33 @@
+# Local profile campaign on the GTX 1650: 3 models x 2 sizes, every mode, 3 repeats (design 6.2).
+# Streams and contexts runs use resident input so host copies do not blur the model-versus-model effect.
+name = "profile_local"
+repeats = 3
+window_s = 8.0
+warmup_s = 2.0
+cooldown_s = 2.0
+seed_base = 9000
+
+[[models]]
+model_id = "resnet50"
+sizes = [4, 8]
+
+[[models]]
+model_id = "mobilenet_v3_large"
+sizes = [8, 16]
+
+[[models]]
+model_id = "encoder6"
+sizes = [4, 8]
+
+[[modes]]
+name = "serial"
+config = "configs/local_serial.toml"
+pairs = false
+
+[[modes]]
+name = "streams"
+config = "configs/local_resident.toml"
+
+[[modes]]
+name = "contexts"
+config = "configs/local_contexts.toml"

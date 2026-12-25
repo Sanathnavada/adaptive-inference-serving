@@ -80,7 +80,7 @@ src/gpulab/
   serving/    # ledger, queueing, batching, policies, scheduler, service, api, api_schemas
   bench/      # trace, producer, clients, run (fake), live, matrix, accounting, report
   observe/    # journal, manifest, derive, validate, telemetry
-  profile/    # (P4) profile runner, aggregate, store, online calibration
+  profile/    # (P4) keys, runner, aggregate, store, select (mode ranking), evaluate (prediction error)
 configs/      # models.toml, local.toml, fake.toml, scenarios/, suites/, policies/
 docs/         # design.md, implementation_plan.md, environment.md, adr/, experiments/
 experiments/  # prior/ (pointers only), cuda/ (learning scripts and results), contexts/ (separate-process runner)
@@ -185,6 +185,10 @@ work changed, and never while a timed benchmark is running (contention corrupts 
   a handful of requests. Compare at matched background progress, not by starving background.
 - GPU timing hygiene: burn-in before the window, one timed run on the GPU at a time, record clocks and temperature,
   shuffle policy order within a seed block, keep screening, tuning and final seeds disjoint.
+- The machine is shared with another Claude session (PolicyDelta) that runs heavy CPU jobs. Before any timed run, check
+  `uptime` and the top CPU processes, write `~/archives/locks/timing_run.lock` (owner, pid, expected end) and delete it
+  when the run ends; honor a lock owned by the other session. A campaign that overlapped outside load is re-run, not
+  averaged: pre-pause profile runs on 2026-12-25 were inflated up to 6 times and were redone.
 - Calibration and tuning use separate scenarios from held-out evaluation. Choose the model and batch grid and the SLO
   definition before looking at final data.
 - Reusable probes and long-run outputs go to a persistent archive outside the repo (`~/archives/`), not `/tmp`.
@@ -208,5 +212,7 @@ and 003) and the P3 leftovers: signal shutdown (partial manifest, exit 130), HTT
 (`gpulab run --ingress http`), CSV views (`gpulab export`, `report.csv`) and pace calibration (`gpulab calibrate-pace`).
 Pace calibration is implemented and checked on the real GPU with closed-loop background: paced delivered 1.04 of the
 gated rate (0.99 to 1.06), within 5% in 2 of 3 seed blocks, so the strict per-block rule is not yet met (the gated
-rate itself varies about 7% across seeds). Then P4, which profiles every mode and builds mode selection.
+rate itself varies about 7% across seeds). P4 is built and unit and integration tested: profile runner and store (66 records, 3 repeats per cell, repeat spread
+1.1% median on a quiet machine), `serving/estimates.py`, the `interference` policy with a background batch quantum,
+`select-mode` and `profile-check`. The held-out comparison on the GPU (`configs/suites/p4_eval_*.toml`) has not run yet.
 Open items: CUDA graph and nsys work (native Linux only).

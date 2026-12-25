@@ -1,0 +1,11 @@
+# P4 held-out evaluation on the GTX 1650. Seeds 11000+ are disjoint from profiling (9000+), pace calibration and
+# screening (7000+). One execution mode per suite; the tuned static baseline lives in the *_bgcap4 suites.
+name = "p4_eval_streams_bgcap4"
+config = "configs/local_resident_bgcap4.toml"
+scenarios = ["configs/scenarios/p4_units2.toml"]
+repetitions = 5
+seed_base = 11000
+cooldown_s = 4.0
+
+[[policies]]
+name = "static_gate"

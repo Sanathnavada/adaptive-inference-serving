@@ -285,9 +285,15 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
 
 @dataclasses.dataclass(frozen=True)
 class PolicyEntry:
-    name: Literal["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced"]
+    name: Literal["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced", "interference"]
     pace_rate_samples_per_s: float | None = None
     pace_burst_samples: int = 8
+    profile_path: str | None = None
+    critical_model_id: str | None = None
+    critical_samples: int | None = None
+    critical_deadline_ms: float | None = None
+    safety_margin_ms: float = 2.0
+    when_exposed: Literal["admit", "hold"] = "admit"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -308,4 +314,50 @@ def load_suite(path: str | Path) -> SuiteConfig:
     for p in suite.policies:
         if p.name == "paced" and not p.pace_rate_samples_per_s:
             raise ConfigError("suite: the paced policy needs pace_rate_samples_per_s")
+        if p.name == "interference" and not (p.profile_path and p.critical_model_id and p.critical_samples
+                                             and p.critical_deadline_ms):
+            raise ConfigError("suite: the interference policy needs profile_path, critical_model_id, "
+                              "critical_samples and critical_deadline_ms")
     return suite
+
+
+# ---- profile campaign configuration (configs/profiles/*.toml) ----
+
+
+@dataclasses.dataclass(frozen=True)
+class ProfileModelEntry:
+    model_id: str
+    sizes: list[int]  # physical batch sizes to profile; each must be one of the model's allowed batches
+
+
+@dataclasses.dataclass(frozen=True)
+class ProfileModeEntry:
+    name: str  # a label for the report; the execution mode itself comes from `config`
+    config: str
+    pairs: bool = True  # False: solo only (a serial device cannot co-run)
+
+
+@dataclasses.dataclass(frozen=True)
+class ProfileConfig:
+    name: str
+    models: list[ProfileModelEntry]
+    modes: list[ProfileModeEntry]
+    repeats: int = 3
+    window_s: float = 8.0
+    warmup_s: float = 2.0
+    drain_timeout_s: float = 5.0
+    cooldown_s: float = 2.0
+    seed_base: int = 9000
+    max_runs: int = 0  # 0: no cap; otherwise stop planning after this many runs (reported, not silent)
+
+
+def load_profile_config(path: str | Path) -> ProfileConfig:
+    cfg = load_toml(ProfileConfig, path)
+    if not cfg.models or not cfg.modes or cfg.repeats < 1:
+        raise ConfigError(f"{path}: needs models, modes and repeats >= 1")
+    if cfg.window_s <= 0 or cfg.warmup_s < 0 or cfg.max_runs < 0:
+        raise ConfigError(f"{path}: need window_s > 0, warmup_s >= 0, max_runs >= 0")
+    for m in cfg.models:
+        if not m.sizes or any(s < 1 for s in m.sizes) or len(set(m.sizes)) != len(m.sizes):
+            raise ConfigError(f"{path}: models.{m.model_id}.sizes must be distinct positive integers")
+    return cfg

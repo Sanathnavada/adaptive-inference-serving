@@ -2,6 +2,7 @@
 policy order inside a block is shuffled with a seed, so thermal drift is not confounded with policy. Every
 policy in a block sees the identical arrival trace."""
 
+import dataclasses
 import json
 import random
 import statistics
@@ -33,7 +34,8 @@ def plan_suite(suite: SuiteConfig) -> list[RunSpec]:
         scenario = load_scenario(sc_path)
         for rep in range(suite.repetitions):
             seed = suite.seed_base + rep
-            policies = [PolicyConfig(p.name, p.pace_rate_samples_per_s, p.pace_burst_samples) for p in suite.policies]
+            policies = [PolicyConfig(**{f.name: getattr(p, f.name) for f in dataclasses.fields(p)})
+                        for p in suite.policies]
             random.Random(f"{suite.seed_base}:{scenario.name}:{rep}").shuffle(policies)
             for pol in policies:
                 specs.append(RunSpec(f"{scenario.name}__{pol.name}__rep{rep}", sc_path, pol, seed, block))
@@ -41,7 +43,7 @@ def plan_suite(suite: SuiteConfig) -> list[RunSpec]:
     return specs
 
 
-def _reusable(run_dir: Path, scenario, policy, cfg, seed: int) -> bool:
+def reusable_run(run_dir: Path, scenario, policy, cfg, seed: int) -> bool:
     """A finished run is reused only if its manifest matches the exact configuration, seed and code."""
     try:
         m = json.loads((run_dir / "manifest.json").read_text())
@@ -107,7 +109,7 @@ def run_suite(suite: SuiteConfig, out_dir: str | Path, solo=None) -> list[dict]:
         scenario = load_scenario(spec.scenario_path)
         entry = {"run": spec.run_name, "scenario": scenario.name, "policy": spec.policy.name, "seed": spec.seed,
                  "block": spec.block}
-        if run_dir.exists() and _reusable(run_dir, scenario, spec.policy, cfg, spec.seed):
+        if run_dir.exists() and reusable_run(run_dir, scenario, spec.policy, cfg, spec.seed):
             entry["status"] = "reused"
         else:
             if run_dir.exists():  # never overwrite: a stale or invalid attempt is kept under a new name

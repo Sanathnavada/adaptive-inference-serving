@@ -34,3 +34,8 @@ option. Benchmarks can also drive the service over loopback HTTP (`--ingress htt
 evidence as a `partial` run, and `gpulab export` writes CSV views. Pace calibration matches the gated rate on the real GPU within about 4% on median (see CLAUDE.md section 11). Fake runs are labelled
 `cpu_fake` and are never performance evidence. First finding: extra CUDA streams gave no throughput gain on this
 laptop GPU (see `docs/experiments/cuda_lab.md`).
+
+P4 (profiles and interference-aware scheduling) is built: `gpulab profile` measures solo and pair costs per execution mode
+into an immutable, device-fingerprinted store, the `interference` policy uses it to admit background work and bound the
+background batch size, `gpulab select-mode` ranks modes for a workload and `gpulab profile-check` compares predictions
+with held-out runs. The held-out GPU comparison against the simpler policies is the next step.

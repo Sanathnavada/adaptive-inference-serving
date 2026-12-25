@@ -20,7 +20,7 @@ from gpulab.observe.manifest import ManifestWriter
 from gpulab.observe.telemetry import TelemetrySampler
 from gpulab.runtime.models import ModelRegistry
 from gpulab.serving.policies import PolicyConfig, SoloCosts
-from gpulab.serving.service import InferenceService
+from gpulab.serving.service import InferenceService, ServiceClosed
 
 CLOSED_LOOP_PREFIX = "cl-"  # ids of requests offered by closed-loop streams; they are not in workload.jsonl
 LEAD_IN_NS = 1_000_000_000
@@ -70,9 +70,20 @@ class _ClosedLoop:
                     t.fixture_seed + self._n, idx)
         self._n += 1
         handle = self._svc.submit_request(request_from_arrival(self._run_id, a, self._registry, now, now))
-        handle.future.add_done_callback(lambda f, i=idx: self._done.put((i, f.result().status)))
+        handle.future.add_done_callback(lambda f, i=idx: self._on_done(i, f))
         self._handles.append(handle)
         self.submitted += 1
+
+    def _on_done(self, idx: int, future) -> None:
+        """A stream resubmits when its request ends. A service that stops with requests outstanding resolves them
+        with ServiceClosed: that ends the stream's loop, it is not an error. Anything else is surfaced."""
+        exc = future.exception()
+        if exc is None:
+            self._done.put((idx, future.result().status))
+        elif isinstance(exc, ServiceClosed):
+            self._done.put((idx, "closed"))
+        else:
+            self.error = exc
 
     def _run(self) -> None:
         try:
@@ -111,10 +122,13 @@ class StopRequest:
         return self._event.is_set()
 
 
-def _wait_for_producer(producer: ArrivalProducer, stop: StopRequest, timeout_s: float) -> None:
-    end = time.monotonic() + timeout_s
-    while producer.alive() and not stop.is_set() and time.monotonic() < end:
-        producer.join(0.1)
+def _wait_for_window_end(svc: InferenceService, producer: ArrivalProducer, stop: StopRequest, window_end_ns: int,
+                         grace_s: float) -> None:
+    """Return when the scenario's window has closed and the producer has delivered everything, or on a stop request.
+    A scenario with only closed-loop streams has an empty trace, so the producer alone cannot say when the run ends."""
+    give_up = time.monotonic() + (window_end_ns - svc.now_ns()) / NS + grace_s
+    while not stop.is_set() and time.monotonic() < give_up and (svc.now_ns() < window_end_ns or producer.alive()):
+        producer.join(0.05) if producer.alive() else time.sleep(0.05)
 
 
 def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, seed: int, out_dir: str | Path,
@@ -185,7 +199,7 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
         producer.start(svc.origin_ns + t0)
         closed.start()
         stop.accepting = True
-        _wait_for_producer(producer, stop, scenario.duration_s + LEAD_IN_NS / NS + 30)
+        _wait_for_window_end(svc, producer, stop, t0 + round(scenario.duration_s * NS), 30.0)
         interrupted_by = stop.reason if stop.is_set() else None
         if interrupted_by:
             producer.stop()
@@ -230,9 +244,12 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
         "worker_failures": svc.sched.stats.worker_failures, "ignored_completions": svc.sched.stats.ignored_completions,
         "ipc_full": svc.sched.stats.ipc_full, "dispatched_batches": svc.sched.stats.dispatched_batches,
         "closed_loop_submitted": closed.submitted, "closed_loop_error": None if closed.error is None else repr(closed.error),
-        "interrupted_by": interrupted_by,
+        "interrupted_by": interrupted_by, "profile_state": svc.profile_state,
     }
     problems = []
+    if policy.name == "interference" and not svc.profile_state.startswith("loaded:"):
+        problems.append(f"the interference policy had no usable profile ({svc.profile_state}): "
+                        "it ran as a strict gate, so this is not an interference-policy result")
     if http:
         statuses: dict[str, int] = {}
         for o in http.client.outcomes:

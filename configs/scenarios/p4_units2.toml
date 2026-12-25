@@ -1,0 +1,23 @@
+# P4 held-out evaluation shape: MobileNet critical (Poisson 15/s, 16 samples, 50 ms) over closed-loop ResNet-50
+# background offered in 2-sample units with 4 outstanding, so the background batch size is the policy's to bound.
+name = "p4_units2"
+duration_s = 25.0
+warmup_s = 5.0
+drain_timeout_s = 8.0
+repetitions = 5
+seed_base = 11000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 50.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 4
+request_samples = 2

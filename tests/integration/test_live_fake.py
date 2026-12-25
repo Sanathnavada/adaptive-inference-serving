@@ -38,6 +38,14 @@ class LiveFakeTest(unittest.TestCase):
         self.assertEqual(s["quality"]["arrivals_delivered"], s["quality"]["arrivals_planned"])
         self.assertEqual(s["execution_kind"], "cpu_fake")
 
+    def test_a_scenario_with_only_closed_loop_streams_runs_for_its_full_duration(self):
+        sc = dataclasses.replace(self.sc, duration_s=2.5, warmup_s=0.5, traffic=[
+            TrafficConfig("resnet50", "background", closed_loop=True, request_samples=4)])
+        s = run_live(self.cfg, sc, self.reg, 3, self.tmp / "cl", PolicyConfig("uncontrolled"))
+        self.assertEqual(validate_run(self.tmp / "cl"), [])
+        # fake resnet50 batch of 4 takes 14 ms, so a full 2 s measured window holds well over 50 completions
+        self.assertGreater(s["classes"]["background"]["succeeded"], 50)
+
     def test_every_policy_runs_live(self):
         for i, name in enumerate(["fifo_serial", "round_robin", "least_work", "static_gate"]):
             with self.subTest(policy=name):

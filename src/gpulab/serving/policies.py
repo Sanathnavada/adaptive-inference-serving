@@ -20,6 +20,7 @@ class SlotView:
     dispatch_ns: int | None = None
     bound_model: str | None = None  # a worker process serving one model (contexts mode); None: any ready model
     healthy: bool = True
+    deadline_ns: int | None = None  # earliest deadline of the batch in flight, when it has one
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +81,10 @@ class Policy(Protocol):
     def choose(self, snap: Snapshot, proposals: list[Proposal]) -> Action | Defer: ...
     def on_commit(self, action: Action, now_ns: int) -> None: ...
 
+    def batch_cap(self, model_id: str, traffic_class: str) -> tuple[int | None, str] | None:
+        """A policy may lower the batch cap for a class (never raise it). None: no opinion. The reason is journaled."""
+        ...
+
 
 def _fifo_order(ps: list[Proposal]) -> list[Proposal]:
     return sorted(ps, key=lambda p: p.head_seq)
@@ -102,6 +107,9 @@ class _Base:
 
     def on_commit(self, action: Action, now_ns: int) -> None:
         pass
+
+    def batch_cap(self, model_id: str, traffic_class: str) -> tuple[int | None, str] | None:
+        return None
 
     # -- shared pieces --
     def _order(self, ps: list[Proposal]) -> list[Proposal]:
@@ -276,6 +284,13 @@ class PolicyConfig:
     name: str
     pace_rate_samples_per_s: float | None = None
     pace_burst_samples: int = 8
+    # `interference` only: the profile store and the critical workload whose deadline it defends
+    profile_path: str | None = None
+    critical_model_id: str | None = None
+    critical_samples: int | None = None
+    critical_deadline_ms: float | None = None
+    safety_margin_ms: float = 2.0
+    when_exposed: str = "admit"  # background batch whose size cannot be made safe: "admit" (logged) or "hold"
 
 
 def make_policy(cfg: PolicyConfig, costs: SoloCosts | None = None) -> Policy:
@@ -287,4 +302,15 @@ def make_policy(cfg: PolicyConfig, costs: SoloCosts | None = None) -> Policy:
         if not cfg.pace_rate_samples_per_s or cfg.pace_rate_samples_per_s <= 0:
             raise ValueError("paced policy needs pace_rate_samples_per_s > 0")
         return Paced(cfg.pace_rate_samples_per_s, cfg.pace_burst_samples, costs)
+    if cfg.name == "interference":
+        from gpulab.serving.estimates import Protected
+        from gpulab.serving.interference import InterferencePolicy
+
+        if not (cfg.critical_model_id and cfg.critical_samples and cfg.critical_deadline_ms):
+            raise ValueError("interference policy needs critical_model_id, critical_samples and critical_deadline_ms")
+        if not cfg.profile_path:
+            raise ValueError("interference policy needs profile_path (a store written by `gpulab profile`)")
+        protected = Protected(cfg.critical_model_id, cfg.critical_samples, round(cfg.critical_deadline_ms * 1e6),
+                              round(cfg.safety_margin_ms * 1e6))
+        return InterferencePolicy(protected, costs, cfg.when_exposed)
     raise ValueError(f"unknown policy {cfg.name!r}")
