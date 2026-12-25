@@ -1,0 +1,39 @@
+# P4 v2 calibration on the GTX 1650 (contexts): the queue-aware interference rule at three miss budgets, on calibration
+# seeds 12000+ that are disjoint from profiling (9000+), the v1 evaluation (11000+) and the held-out v2 evaluation
+# (13000+). The budget is chosen by the rule written in docs/experiments/p4_evaluation_v2.md before these runs.
+name = "p4v2_calib_contexts"
+config = "configs/local_contexts.toml"
+scenarios = ["configs/scenarios/p4_units2.toml"]
+repetitions = 3
+seed_base = 12000
+cooldown_s = 4.0
+
+[[policies]]
+name = "interference"
+label = "interference-b05"
+miss_budget = 0.05
+profile_path = "~/archives/gpulab/profile_local_v2_2026-12-25/profile.json"
+critical_model_id = "mobilenet_v3_large"
+critical_samples = 16
+critical_deadline_ms = 50.0
+safety_margin_ms = 2.0
+
+[[policies]]
+name = "interference"
+label = "interference-b10"
+miss_budget = 0.10
+profile_path = "~/archives/gpulab/profile_local_v2_2026-12-25/profile.json"
+critical_model_id = "mobilenet_v3_large"
+critical_samples = 16
+critical_deadline_ms = 50.0
+safety_margin_ms = 2.0
+
+[[policies]]
+name = "interference"
+label = "interference-b20"
+miss_budget = 0.20
+profile_path = "~/archives/gpulab/profile_local_v2_2026-12-25/profile.json"
+critical_model_id = "mobilenet_v3_large"
+critical_samples = 16
+critical_deadline_ms = 50.0
+safety_margin_ms = 2.0

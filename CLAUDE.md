@@ -185,10 +185,12 @@ work changed, and never while a timed benchmark is running (contention corrupts 
   a handful of requests. Compare at matched background progress, not by starving background.
 - GPU timing hygiene: burn-in before the window, one timed run on the GPU at a time, record clocks and temperature,
   shuffle policy order within a seed block, keep screening, tuning and final seeds disjoint.
-- The machine is shared with another Claude session (PolicyDelta) that runs heavy CPU jobs. Before any timed run, check
-  `uptime` and the top CPU processes, write `~/archives/locks/timing_run.lock` (owner, pid, expected end) and delete it
-  when the run ends; honor a lock owned by the other session. A campaign that overlapped outside load is re-run, not
-  averaged: pre-pause profile runs on 2026-12-25 were inflated up to 6 times and were redone.
+- The machine is shared with three other Claude sessions (PolicyDelta, Agent Integrity, ML Release Forensics) that
+  also run heavy CPU and GPU jobs. Before any GPU workload (timed runs, smoke runs, profiling, `tests/gpu`) or heavy
+  CPU work, run `~/archives/locks/rlock status` and do the work through `rlock run gpu --owner coserve --why ... --eta-min N
+  [--timing] [--wait MIN] -- COMMAND` (rules: `~/archives/locks/PROTOCOL.md`). Benchmarks use `--timing`. Never start GPU
+  work while another owner's claim exists; a campaign that overlapped outside load is re-run, not averaged: pre-pause
+  profile runs on 2026-12-25 were inflated up to 6 times and were redone.
 - Calibration and tuning use separate scenarios from held-out evaluation. Choose the model and batch grid and the SLO
   definition before looking at final data.
 - Reusable probes and long-run outputs go to a persistent archive outside the repo (`~/archives/`), not `/tmp`.

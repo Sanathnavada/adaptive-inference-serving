@@ -6,14 +6,20 @@ background admission and the background batch quantum, both decided from measure
 * with no critical work present, a background batch is admitted when a critical arrival during it would still meet
   its deadline; the batch cap (quantum) is the largest profiled size for which that holds;
 * an unknown or low-confidence measurement never permits a risky co-run with critical work. Without any profile the
-  policy applies the strict gate rule and says so in every decision."""
+  policy applies the strict gate rule and says so in every decision.
 
+With a `miss_budget` the rule is queue-aware: a critical request also waits behind the critical batch in flight, and
+a co-running background batch lengthens that batch. The policy measures the critical arrival rate over a sliding
+window and admits (and caps) background batches only while `rate * window` stays within the budget (design 7.3,
+`estimates.queue_exposure`). Until the rate is known it applies the worst-case rule and journals that."""
+
+from collections import deque
 from dataclasses import dataclass
 
 from gpulab.profile.keys import Estimate, Missing
 from gpulab.serving.batching import Proposal
 from gpulab.serving.estimates import (HIGH, CostModel, Protected, critical_harm, largest_feasible_size,
-                                      remaining_finish_ns)
+                                      queue_exposure, remaining_finish_ns)
 from gpulab.serving.policies import (Action, DeviceView, Defer, Snapshot, SoloCosts, Uncontrolled, _priority_order)
 
 
@@ -26,15 +32,48 @@ class Admission:
 class InterferencePolicy(Uncontrolled):
     name = "interference"
 
+    MIN_RATE_ARRIVALS = 8  # fewer arrivals in the window than this: the rate is unknown
+
     def __init__(self, protected: Protected, costs: SoloCosts | None = None, when_exposed: str = "admit",
-                 floor_ns: int = 1_000_000) -> None:
+                 floor_ns: int = 1_000_000, miss_budget: float | None = None,
+                 arrival_window_ns: int = 10_000_000_000) -> None:
         super().__init__(costs)
         if when_exposed not in {"admit", "hold"}:
             raise ValueError(f"when_exposed must be 'admit' or 'hold', got {when_exposed!r}")
+        if miss_budget is not None and not 0.0 <= miss_budget <= 1.0:
+            raise ValueError(f"miss_budget must be within 0 to 1, got {miss_budget}")
+        if arrival_window_ns <= 0:
+            raise ValueError(f"arrival_window_ns must be positive, got {arrival_window_ns}")
         self._protected, self._when_exposed, self._floor_ns = protected, when_exposed, floor_ns
+        self._miss_budget, self._window_ns = miss_budget, arrival_window_ns
         self._cost: CostModel | None = None
-        self._cap_cache: dict[str, tuple[int | None, str]] = {}
+        self._cap_cache: dict[tuple[str, int | None], tuple[int | None, str]] = {}
+        self._arrivals: deque[int] = deque()  # critical arrivals inside the window; bounded by the window
+        self._first_arrival_ns: int | None = None
+        self._now_ns = 0
         self.profile_state = "unbound"
+
+    # ---- arrival rate ----
+    def on_arrival(self, model_id: str, traffic_class: str, now_ns: int) -> None:
+        self._now_ns = now_ns
+        if model_id != self._protected.model_id or traffic_class != "critical":
+            return
+        if self._first_arrival_ns is None:
+            self._first_arrival_ns = now_ns
+        self._arrivals.append(now_ns)
+        self._trim(now_ns)
+
+    def _trim(self, now_ns: int) -> None:
+        while self._arrivals and self._arrivals[0] < now_ns - self._window_ns:
+            self._arrivals.popleft()
+
+    def arrival_rate_per_s(self, now_ns: int) -> float | None:
+        """Critical arrivals per second over the window, or None until enough have been seen."""
+        self._trim(now_ns)
+        if self._first_arrival_ns is None or len(self._arrivals) < self.MIN_RATE_ARRIVALS:
+            return None
+        span_ns = min(self._window_ns, now_ns - self._first_arrival_ns)
+        return len(self._arrivals) * 1e9 / span_ns if span_ns > 0 else None
 
     def bind_cost_model(self, cost: CostModel | None, state: str) -> None:
         """`state` says why there is (or is not) a cost model, e.g. "loaded:<hash>" or "fallback:<reason>"."""
@@ -45,9 +84,11 @@ class InterferencePolicy(Uncontrolled):
     def batch_cap(self, model_id: str, traffic_class: str) -> tuple[int | None, str] | None:
         if traffic_class != "background" or self._cost is None or model_id == self._protected.model_id:
             return None
-        if model_id not in self._cap_cache:
-            self._cap_cache[model_id] = largest_feasible_size(self._cost, self._protected, model_id)
-        return self._cap_cache[model_id]
+        rate = self.arrival_rate_per_s(self._now_ns) if self._miss_budget is not None else None
+        key = (model_id, None if rate is None else round(rate))
+        if key not in self._cap_cache:
+            self._cap_cache[key] = largest_feasible_size(self._cost, self._protected, model_id, rate, self._miss_budget)
+        return self._cap_cache[key]
 
     # ---- dispatch ----
     def choose(self, snap: Snapshot, proposals: list[Proposal]) -> Action | Defer:
@@ -82,6 +123,7 @@ class InterferencePolicy(Uncontrolled):
         if cost is None:
             return Admission(not present, f"no_profile({self.profile_state}):strict_gate_rule")
         now = snap.now_ns
+        self._now_ns = now
         margin = self._protected.margin_ns
         for s in running:  # a critical batch already executing: what is left of it, slowed by this partner
             e = cost.pair(s.model_id, s.samples, p.model_id, p.total_samples)
@@ -99,11 +141,32 @@ class InterferencePolicy(Uncontrolled):
             deadline = c.earliest_deadline_ns if c.earliest_deadline_ns is not None else now + self._protected.deadline_ns
             if now + e.p95_ns + e.overhead_ns > deadline - margin:
                 return Admission(False, f"critical_waiting_would_miss:{e.record_id}")
+        queue = self._queue_check(now, p)
+        if queue is not None and not queue.admit:
+            # with critical work present the batch is held; with none, `when_exposed` decides (as for the worst-case
+            # rule), so background cannot starve when no profiled size fits the budget
+            return queue if present else Admission(self._when_exposed == "admit", f"idle_{queue.reason}")
+        suffix = "" if queue is None else f"|{queue.reason}"
         if present:
-            return Admission(True, "co_run_within_margin")
+            return Admission(True, f"co_run_within_margin{suffix}")
         harm = critical_harm(cost, self._protected.model_id, self._protected.samples, p.model_id, p.total_samples,
                              self._protected.deadline_ns - margin)
         if harm.state == "ok":
-            return Admission(True, f"idle_feasible_for_arrival:{harm.reason}")
+            return Admission(True, f"idle_feasible_for_arrival:{harm.reason}{suffix}")
         reason = f"idle_exposed:{harm.state}:{harm.reason}"
         return Admission(self._when_exposed == "admit", reason)
+
+    def _queue_check(self, now_ns: int, p: Proposal) -> Admission | None:
+        """None when the queue-aware rule is off or the rate is not yet known (the worst-case rule then decides and
+        the decision says so); otherwise admit only while the predicted queueing exposure stays within budget."""
+        if self._miss_budget is None or self._cost is None:
+            return None
+        rate = self.arrival_rate_per_s(now_ns)
+        if rate is None:
+            return Admission(True, "rate_unknown:worst_case_rule")
+        e = queue_exposure(self._cost, self._protected, p.model_id, p.total_samples, rate, self._miss_budget)
+        if e.state == "ok":
+            return Admission(True, f"queue_ok:{e.expected_misses:.3f}<={self._miss_budget}:rate={rate:.1f}/s")
+        if e.state == "unknown":
+            return Admission(False, f"queue_exposure_unknown:{e.reason}")
+        return Admission(False, f"queue_exposure_exceeds:{e.expected_misses:.3f}>{self._miss_budget}:{e.reason}")

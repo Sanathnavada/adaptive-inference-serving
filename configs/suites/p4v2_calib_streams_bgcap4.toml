@@ -1,0 +1,10 @@
+# Reference for the v2 calibration (streams): the tuned static gate with background batch 4, same calibration seeds.
+name = "p4v2_calib_streams_bgcap4"
+config = "configs/local_resident_bgcap4.toml"
+scenarios = ["configs/scenarios/p4_units2.toml"]
+repetitions = 3
+seed_base = 12000
+cooldown_s = 4.0
+
+[[policies]]
+name = "static_gate"

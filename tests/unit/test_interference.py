@@ -2,7 +2,8 @@ import unittest
 
 from gpulab.profile.keys import Estimate, Missing
 from gpulab.serving.batching import Proposal
-from gpulab.serving.estimates import Protected, critical_harm, largest_feasible_size, remaining_finish_ns
+from gpulab.serving.estimates import (Protected, critical_harm, largest_feasible_size, queue_exposure,
+                                      remaining_finish_ns)
 from gpulab.serving.interference import InterferencePolicy
 from gpulab.serving.policies import Action, DeviceView, Defer, SlotView, Snapshot
 
@@ -202,3 +203,138 @@ class AdmissionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SoloTable(Table):
+    def __init__(self, pairs, sizes, solos):
+        super().__init__(pairs, sizes)
+        self.solos = solos
+
+    def solo(self, model_id, samples):
+        return self.solos.get((model_id, samples), Missing(f"no_record:solo:{model_id}x{samples}"))
+
+
+SOLOS = {(CRIT, 16): est(19.4, rid="m16"), (BG, 2): est(14, rid="r2"), (BG, 4): est(24, rid="r4"),
+         (BG, 8): est(47, rid="r8")}
+QTABLE = SoloTable(PAIRS, {BG: (2, 4, 8), CRIT: (16,)}, SOLOS)
+RATE = 15.0
+
+
+class QueueExposureTest(unittest.TestCase):
+    def test_exposure_is_rate_times_the_window_where_an_arrival_misses(self):
+        # size 4: co-run 40+1 ms, next solo 19.4+1 ms (background ends first): window 41+20.4-48 = 13.4 ms
+        e = queue_exposure(QTABLE, PROTECTED, BG, 4, RATE, 0.3)
+        self.assertEqual(e.state, "ok")
+        self.assertAlmostEqual(e.window_ns / MS, 13.4)
+        self.assertAlmostEqual(e.expected_misses, RATE * 0.0134)
+        self.assertEqual(queue_exposure(QTABLE, PROTECTED, BG, 4, RATE, 0.1).state, "exceeds")
+
+    def test_a_short_batch_has_no_window_and_zero_exposure(self):
+        tight = Protected(CRIT, 16, 80 * MS, 2 * MS)
+        e = queue_exposure(QTABLE, tight, BG, 4, RATE, 0.0)
+        self.assertEqual((e.state, e.window_ns, e.expected_misses), ("ok", 0, 0.0))
+
+    def test_next_batch_is_slowed_again_when_the_background_batch_outlasts_the_critical_one(self):
+        long_bg = SoloTable(PAIRS, {BG: (4,)}, {**SOLOS, (BG, 4): est(60, rid="r4")})
+        e = queue_exposure(long_bg, PROTECTED, BG, 4, RATE, 1.0)
+        self.assertAlmostEqual(e.window_ns / MS, 41 + 41 - 48)
+
+    def test_any_missing_measurement_is_unknown(self):
+        no_solo = SoloTable(PAIRS, {BG: (4,)}, {})
+        self.assertEqual(queue_exposure(no_solo, PROTECTED, BG, 4, RATE, 1.0).state, "unknown")
+        self.assertEqual(queue_exposure(QTABLE, PROTECTED, BG, 1, RATE, 1.0).state, "unknown")
+
+    def test_quantum_follows_the_budget_and_the_rate(self):
+        self.assertEqual(largest_feasible_size(QTABLE, PROTECTED, BG, RATE, 0.3)[0], 4)
+        self.assertEqual(largest_feasible_size(QTABLE, PROTECTED, BG, RATE, 0.1)[0], 2)
+        self.assertEqual(largest_feasible_size(QTABLE, PROTECTED, BG, RATE, 0.01),
+                         (None, "no_size_fits_miss_budget"))
+        self.assertEqual(largest_feasible_size(QTABLE, PROTECTED, BG, 5.0, 0.1)[0], 4)  # a lower rate allows more
+        self.assertEqual(largest_feasible_size(QTABLE, PROTECTED, BG)[0], 4)  # no budget: the worst-case rule
+
+
+def qpolicy(budget=0.1, when_exposed="admit", window_s=10.0):
+    p = InterferencePolicy(PROTECTED, when_exposed=when_exposed, miss_budget=budget,
+                           arrival_window_ns=round(window_s * 1e9))
+    p.bind_cost_model(QTABLE, "loaded:test")
+    return p
+
+
+def feed(p, rate_per_s, seconds, start_ns=0):
+    step = round(1e9 / rate_per_s)
+    t = start_ns
+    for _ in range(round(rate_per_s * seconds)):
+        p.on_arrival(CRIT, "critical", t)
+        t += step
+    return t
+
+
+class QueueAwarePolicyTest(unittest.TestCase):
+    def test_rate_is_unknown_until_enough_arrivals_and_the_decision_says_so(self):
+        p = qpolicy()
+        self.assertIsNone(p.arrival_rate_per_s(0))
+        a = p.choose(snap(idle(), 0), [prop(BG, "background", 8)])
+        self.assertIsInstance(a, Action)  # worst-case rule applies (idle, exposed, admit)
+        feed(p, RATE, 0.3)  # 4 arrivals
+        self.assertIsNone(p.arrival_rate_per_s(300 * MS))
+        a = p.choose(snap(idle(), 300 * MS), [prop(BG, "background", 4)])
+        self.assertIn("rate_unknown", a.reason)
+
+    def test_rate_is_measured_over_the_window_and_old_arrivals_leave_it(self):
+        p = qpolicy(window_s=2.0)
+        end = feed(p, 10.0, 5.0)
+        self.assertAlmostEqual(p.arrival_rate_per_s(end), 10.0, delta=0.6)
+        self.assertEqual(p.arrival_rate_per_s(end + 10_000_000_000), None)  # everything aged out
+
+    def test_only_critical_arrivals_of_the_protected_model_count(self):
+        p = qpolicy()
+        for t in range(20):
+            p.on_arrival(BG, "background", t * 10 * MS)
+            p.on_arrival(CRIT, "background", t * 10 * MS)
+        self.assertIsNone(p.arrival_rate_per_s(300 * MS))
+
+    def test_cap_tracks_the_measured_rate(self):
+        p = qpolicy(budget=0.1)
+        feed(p, 15.0, 6.0)
+        self.assertEqual(p.batch_cap(BG, "background")[0], 2)
+        slow = qpolicy(budget=0.1)
+        feed(slow, 5.0, 6.0)
+        self.assertEqual(slow.batch_cap(BG, "background")[0], 4)
+
+    def test_an_exposed_size_is_held_next_to_critical_work_and_follows_when_exposed_when_idle(self):
+        p = qpolicy(budget=0.1)
+        now = feed(p, RATE, 6.0)
+        a = p.choose(snap(idle(), now), [prop(BG, "background", 4)])  # idle: admitted by when_exposed, logged
+        self.assertIsInstance(a, Action)
+        self.assertIn("idle_queue_exposure_exceeds", a.reason)
+        d = p.choose(snap([running_critical(0, dispatch_ns=now, deadline_ns=now + 50 * MS), SlotView(1, False)], now),
+                     [prop(BG, "background", 4)])
+        self.assertIsInstance(d, Defer)
+        self.assertIn("queue_exposure_exceeds", d.reason)
+        hold = qpolicy(budget=0.1, when_exposed="hold")
+        now = feed(hold, RATE, 6.0)
+        self.assertIsInstance(hold.choose(snap(idle(), now), [prop(BG, "background", 4)]), Defer)
+
+    def test_a_size_within_budget_is_admitted_with_the_exposure_in_the_reason(self):
+        p = qpolicy(budget=0.1)
+        now = feed(p, RATE, 6.0)
+        a = p.choose(snap(idle(), now), [prop(BG, "background", 2)])
+        self.assertIsInstance(a, Action)
+        self.assertIn("queue_ok", a.reason)
+
+    def test_critical_is_still_dispatched_first(self):
+        p = qpolicy()
+        now = feed(p, RATE, 6.0)
+        a = p.choose(snap(idle(), now), [prop(BG, "background", 2, seq=1), prop(CRIT, "critical", 16, now + 50 * MS, 2)])
+        self.assertEqual(a.proposal.traffic_class, "critical")
+
+    def test_budget_and_window_are_validated(self):
+        with self.assertRaises(ValueError):
+            InterferencePolicy(PROTECTED, miss_budget=1.5)
+        with self.assertRaises(ValueError):
+            InterferencePolicy(PROTECTED, miss_budget=0.1, arrival_window_ns=0)
+
+    def test_without_a_budget_the_worst_case_rule_is_unchanged(self):
+        p = policy()
+        feed(p, RATE, 6.0)
+        self.assertEqual(p.batch_cap(BG, "background"), (4, "largest_feasible"))

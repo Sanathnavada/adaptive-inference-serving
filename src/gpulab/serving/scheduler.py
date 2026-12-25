@@ -117,6 +117,7 @@ class Scheduler:
         if not self.queues.enqueue(Queued(req, self._seq, now)):
             return self._reject(rid, "queue_full", now)
         self.ledger.admit(rid, now)
+        self.policy.on_arrival(spec.id, req.traffic_class, now)
         return RequestState.QUEUED
 
     def _reject(self, rid: str, reason: str, now: int) -> RequestState:

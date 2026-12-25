@@ -38,7 +38,7 @@ def plan_suite(suite: SuiteConfig) -> list[RunSpec]:
                         for p in suite.policies]
             random.Random(f"{suite.seed_base}:{scenario.name}:{rep}").shuffle(policies)
             for pol in policies:
-                specs.append(RunSpec(f"{scenario.name}__{pol.name}__rep{rep}", sc_path, pol, seed, block))
+                specs.append(RunSpec(f"{scenario.name}__{pol.label or pol.name}__rep{rep}", sc_path, pol, seed, block))
             block += 1
     return specs
 

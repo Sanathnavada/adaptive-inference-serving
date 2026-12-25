@@ -98,6 +98,27 @@ name = "interference"
             with self.assertRaisesRegex(ConfigError, "interference policy needs"):
                 self.load(partial)
 
+    def test_queue_aware_fields_and_labels_are_validated(self):
+        full = 'profile_path = "p.json"\ncritical_model_id = "m"\ncritical_samples = 16\ncritical_deadline_ms = 50.0'
+        p = self.load(full + '\nmiss_budget = 0.1\nlabel = "b10"').policies[0]
+        self.assertEqual((p.miss_budget, p.arrival_window_s, p.label), (0.1, 10.0, "b10"))
+        for bad, why in (("miss_budget = 1.5", "miss_budget"), ("arrival_window_s = 0", "arrival_window_s"),
+                         ('label = "a/b"', "label")):
+            with self.assertRaisesRegex(ConfigError, why):
+                self.load(full + "\n" + bad)
+
+    def test_duplicate_policy_entries_need_distinct_labels(self):
+        text = self.SUITE.format(fields='profile_path = "p.json"\ncritical_model_id = "m"\ncritical_samples = 16\n'
+                                        'critical_deadline_ms = 50.0\nlabel = "a"')
+        entry = text.split("[[policies]]")[1]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "s.toml"
+            path.write_text(text + "[[policies]]" + entry.replace('label = "a"', 'label = "b"'))
+            self.assertEqual([p.label for p in load_suite(path).policies], ["a", "b"])
+            path.write_text(text + "[[policies]]" + entry)
+            with self.assertRaisesRegex(ConfigError, "distinct"):
+                load_suite(path)
+
     def test_shipped_evaluation_suites_load(self):
         root = Path(__file__).resolve().parents[2]
         for name in ("p4_eval_streams", "p4_eval_streams_bgcap4", "p4_eval_contexts", "p4_eval_contexts_bgcap4"):

@@ -3,6 +3,7 @@
 import dataclasses
 import hashlib
 import json
+import re
 import tomllib
 import types
 import typing
@@ -294,6 +295,9 @@ class PolicyEntry:
     critical_deadline_ms: float | None = None
     safety_margin_ms: float = 2.0
     when_exposed: Literal["admit", "hold"] = "admit"
+    miss_budget: float | None = None
+    arrival_window_s: float = 10.0
+    label: str | None = None  # run directory name for this entry; needed when a policy appears more than once
 
 
 @dataclasses.dataclass(frozen=True)
@@ -318,6 +322,15 @@ def load_suite(path: str | Path) -> SuiteConfig:
                                              and p.critical_deadline_ms):
             raise ConfigError("suite: the interference policy needs profile_path, critical_model_id, "
                               "critical_samples and critical_deadline_ms")
+        if p.miss_budget is not None and not 0.0 <= p.miss_budget <= 1.0:
+            raise ConfigError(f"suite: miss_budget must be within 0 to 1, got {p.miss_budget}")
+        if p.arrival_window_s <= 0:
+            raise ConfigError(f"suite: arrival_window_s must be positive, got {p.arrival_window_s}")
+        if p.label is not None and not re.fullmatch(r"[A-Za-z0-9.-]+", p.label):
+            raise ConfigError(f"suite: label {p.label!r} may only hold letters, digits, dot and dash")
+    names = [p.label or p.name for p in suite.policies]
+    if len(set(names)) != len(names):
+        raise ConfigError(f"suite: policy entries need distinct names or labels, got {names}")
     return suite
 
 

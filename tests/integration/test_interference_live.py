@@ -74,6 +74,15 @@ class InterferenceLiveTest(unittest.TestCase):
         reasons = {e["data"]["reason"].split(":")[0] for e in dispatches if e["data"]["class"] == "background"}
         self.assertIn("co_run_within_margin", reasons)  # a measured pair cost under the budget permits co-running
 
+    def test_queue_aware_rule_measures_the_arrival_rate_and_journals_its_exposure(self):
+        out, _, manifest = self.run_policy("queue", 400.0, self.policy(400.0, miss_budget=0.5, arrival_window_s=2.0))
+        self.assertEqual(manifest["status"], "complete", manifest.get("invalidation_reason"))
+        self.assertEqual(validate_run(out), [])
+        events = load_events(out / "events.jsonl")
+        reasons = [e["data"]["reason"] for e in events if e["kind"] == "dispatch" and e["data"]["class"] == "background"]
+        self.assertTrue(any("rate_unknown" in r for r in reasons), reasons[:3])  # the first second has no rate yet
+        self.assertTrue(any("queue_ok" in r and "rate=" in r for r in reasons), set(r.split(":")[0] for r in reasons))
+
     def test_tight_deadline_never_starts_background_next_to_critical_work(self):
         out, _, manifest = self.run_policy("tight", 30.0)
         self.assertEqual(manifest["status"], "complete", manifest.get("invalidation_reason"))

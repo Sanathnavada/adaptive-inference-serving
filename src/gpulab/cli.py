@@ -48,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--safety-margin-ms", type=float, default=2.0, help="interference policy: margin kept free")
     run.add_argument("--when-exposed", choices=["admit", "hold"], default="admit",
                      help="interference policy: background batch that cannot be made safe")
+    run.add_argument("--miss-budget", type=float, help="interference policy: queue-aware admission, expected misses "
+                     "per co-running critical batch (omit for the worst-case rule)")
+    run.add_argument("--arrival-window-s", type=float, default=10.0, help="interference policy: arrival-rate window")
     run.add_argument("--live", action="store_true", help="cpu_fake configs: use real worker processes and clock")
     run.add_argument("--ingress", choices=["direct", "http"], default="direct",
                      help="http: the producer sends loopback HTTP requests to the serving app over the same service "
@@ -133,7 +136,8 @@ def main(argv: list[str] | None = None) -> int:
             pol = PolicyConfig(args.policy, pace_rate_samples_per_s=args.pace_rate, profile_path=args.profile_store,
                                critical_model_id=args.critical_model, critical_samples=args.critical_samples,
                                critical_deadline_ms=args.critical_deadline_ms, safety_margin_ms=args.safety_margin_ms,
-                               when_exposed=args.when_exposed)
+                               when_exposed=args.when_exposed, miss_budget=args.miss_budget,
+                               arrival_window_s=args.arrival_window_s)
             if cfg.execution_kind == "cpu_fake" and not (args.live or args.ingress == "http"):
                 summary = run_fake(cfg, scenario, registry, seed, args.out, policy=pol)
             else:

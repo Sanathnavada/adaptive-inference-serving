@@ -81,6 +81,10 @@ class Policy(Protocol):
     def choose(self, snap: Snapshot, proposals: list[Proposal]) -> Action | Defer: ...
     def on_commit(self, action: Action, now_ns: int) -> None: ...
 
+    def on_arrival(self, model_id: str, traffic_class: str, now_ns: int) -> None:
+        """Called by the scheduler for every admitted request, so a policy can track arrival rates."""
+        ...
+
     def batch_cap(self, model_id: str, traffic_class: str) -> tuple[int | None, str] | None:
         """A policy may lower the batch cap for a class (never raise it). None: no opinion. The reason is journaled."""
         ...
@@ -106,6 +110,9 @@ class _Base:
         self.costs = costs or SoloCosts()
 
     def on_commit(self, action: Action, now_ns: int) -> None:
+        pass
+
+    def on_arrival(self, model_id: str, traffic_class: str, now_ns: int) -> None:
         pass
 
     def batch_cap(self, model_id: str, traffic_class: str) -> tuple[int | None, str] | None:
@@ -291,6 +298,11 @@ class PolicyConfig:
     critical_deadline_ms: float | None = None
     safety_margin_ms: float = 2.0
     when_exposed: str = "admit"  # background batch whose size cannot be made safe: "admit" (logged) or "hold"
+    # queue-aware admission: expected critical misses per co-running critical batch must stay within `miss_budget`
+    # (None keeps the worst-case rule). The arrival rate is measured over `arrival_window_s`.
+    miss_budget: float | None = None
+    arrival_window_s: float = 10.0
+    label: str | None = None  # suite runs only: names the run directory when one policy appears with several settings
 
 
 def make_policy(cfg: PolicyConfig, costs: SoloCosts | None = None) -> Policy:
@@ -312,5 +324,6 @@ def make_policy(cfg: PolicyConfig, costs: SoloCosts | None = None) -> Policy:
             raise ValueError("interference policy needs profile_path (a store written by `gpulab profile`)")
         protected = Protected(cfg.critical_model_id, cfg.critical_samples, round(cfg.critical_deadline_ms * 1e6),
                               round(cfg.safety_margin_ms * 1e6))
-        return InterferencePolicy(protected, costs, cfg.when_exposed)
+        return InterferencePolicy(protected, costs, cfg.when_exposed, miss_budget=cfg.miss_budget,
+                                  arrival_window_ns=round(cfg.arrival_window_s * NS))
     raise ValueError(f"unknown policy {cfg.name!r}")
