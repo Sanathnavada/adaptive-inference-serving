@@ -30,10 +30,13 @@ def main() -> int:
     ap.add_argument("--cal", required=True)
     ap.add_argument("--floor", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--scenario", default="p6_dual_r240_d50")
+    ap.add_argument("--seed-base", type=int, default=18000)
+    ap.add_argument("--tag", default="", help="suite name suffix, for example _phased")
     args = ap.parse_args()
     floor = median_miss(args.floor)
     cells = load([args.cal])
-    scenario = "p6_dual_r240_d50"
+    scenario = args.scenario
     if scenario not in cells:
         raise SystemExit(f"{args.cal}: no runs of {scenario}")
     cap, why = pick_baseline(cells[scenario], floor)
@@ -42,14 +45,14 @@ def main() -> int:
     floor_ratio = math.ceil(floor / 0.5) * 0.5 / 100 or 0.005  # next half point, never zero
     target_ratio = 0.02  # misses tolerated above the floor, the P5.3 setting
     cap_value = int(cap[3:])
-    text = f'''# P6 E4 held-out comparison on two RTX 3090 ({args.mode}): routing policies, the calibration-chosen fixed cap and the adaptive controller. Seeds 18000 to 18004 are disjoint from
+    text = f'''# P6 E4 held-out comparison on two RTX 3090 ({args.mode}): routing policies, the calibration-chosen fixed cap and the adaptive controller. Seeds {args.seed_base} to {args.seed_base + 4} are disjoint from
 # calibration (17000+). Written by scripts/reports/p6_e4_select.py from the calibration: floor {floor:.2f}% critical miss, baseline {cap} ({why}).
-name = "p6_e4_eval_{args.mode}"
+name = "p6_e4_eval{args.tag}_{args.mode}"
 config = "configs/{CONFIGS[args.mode]}.toml"
 expect_mode = "{args.mode}"
 scenarios = ["configs/scenarios/{scenario}.toml"]
 repetitions = 5
-seed_base = 18000
+seed_base = {args.seed_base}
 cooldown_s = 4.0
 
 [[policies]]

@@ -30,3 +30,9 @@ worker process instead of a stream. `streams` and `serial` stay as comparison mo
 Keep streams only and rely on a smaller background batch quantum to bound critical wait: cheaper, kept as a
 complementary lever, but it does not remove the 62 ms against 42 ms gap under contention locally. Dropping `streams`
 in favor of `contexts` was rejected: streams may win on other hardware (ADR 003).
+
+## Measured on two RTX 3090 (P6)
+
+Ungated background on the ResNet-50 scenario: `contexts` without MPS missed 15.5% of critical deadlines against 5.7% for `streams`, in all five held-out seeds (the processes time-slice the card). With the CUDA MPS
+daemon running, `contexts` missed 4.1%, better than `streams` by default and close to `streams` with stream priority (3.1%), at the same background rate. `mps_contexts` is therefore a supported option whenever
+the platform allows MPS (native Linux or a VM with root), not an experiment to drop; under a strict gate all three modes tie (`docs/experiments/p6_e4_e5_results.md`). A per-model SM share on the background worker (`mps_shares`) cut misses further (4.1% to 0.8% at a 25% share) but gave up 44% of the background work, a worse trade than the strict gate; a uniform share on every worker throttled the critical stream and was harmful (`docs/experiments/p6_e4_e5_results.md`).

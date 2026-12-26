@@ -1,0 +1,32 @@
+# P6 E4 phased calibration of the fixed background cap on two RTX 3090 (streams): caps 4, 8 and 16, calibration seeds 17400 and 17401. Rule: docs/experiments/p6_e4_design.md.
+name = "p6_e4_cal_tight_streams"
+config = "configs/dual_large.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p6_dual_phased_tight.toml"]
+repetitions = 2
+seed_base = 17400
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4
+cap_ladder = [4, 8, 16]
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8
+cap_ladder = [4, 8, 16]
+
+[[policies]]
+name = "controlled_gate"
+label = "cap16"
+
+[policies.control]
+cap = 16
+cap_ladder = [4, 8, 16]

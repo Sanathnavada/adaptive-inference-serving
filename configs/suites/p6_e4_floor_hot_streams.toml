@@ -1,0 +1,16 @@
+# P6 E4 phased floor on two RTX 3090 (streams): the critical stream alone, calibration seeds 17700 to 17702.
+name = "p6_e4_floor_hot_streams"
+config = "configs/dual_large.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p6_dual_phased_hot_floor.toml"]
+repetitions = 3
+seed_base = 17700
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8
+cap_ladder = [4, 8, 16]

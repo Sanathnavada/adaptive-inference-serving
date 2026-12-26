@@ -57,3 +57,27 @@ A plateau in one stream's throughput says the card is busy for that stream, not 
 The first large-batch campaign ran with the default 16 MiB request cap, so every request above that size was rejected while the runs still said complete;
 about 37 minutes of both cards were lost. Now `run_live` marks a run that served nothing invalid, `gpulab profile` checks the finished campaign against its
 plan (`check_campaign`, `--check-only`), and the host guard stops the pipeline on a failed check (`docs/rental_runbook.md`, guards).
+
+## How full one stream leaves the card (Nsight Systems, one card, 30 back-to-back forwards each)
+
+`nvidia-smi` says "busy" whenever any kernel runs, so it overstates use. Nsight Systems with GPU metrics (`experiments/p6/nsys_probe.py`, `nsys_analyse.py`; raw reports in
+`~/archives/gpulab/p6_host_2026-12-26/nsys`) measures the sampled hardware counters:
+
+| Stream | GPU busy (any kernel) | SMs active | SM issue slots used | Tensor cores active | Time in kernels smaller than 82 blocks |
+|---|---|---|---|---|---|
+| ResNet-50, batch 8 | 96% | 70% | 13% | 12% | 20% |
+| MobileNetV3, batch 16 | 95% | 59% | 15% | 3% | 8% |
+
+So a stream that looks fully busy still leaves 30 to 40% of the SMs idle on average and uses only about one issue slot in seven on the SMs it does hold; 25 to 40% of the warp slots on active SMs are unallocated.
+That is the room a second stream can use, and it matches the profile result that pairs slow each other far less here than on the 14-SM laptop. It also explains why E4 saw no missed deadlines
+at these loads (`p6_e4_design.md`): the cards are not the bottleneck for this traffic. Limits: sampled counters (10 kHz), one batch size per model, kernels only (copies and gaps excluded),
+the interaction of two streams is not measured by this probe. Nsight Compute could not run: its 2025.3 build reports "Cuda driver is not compatible" on driver 575.51, so per-kernel occupancy
+needs an older Nsight Compute or a newer driver.
+
+## Mode ranking from the profile (`gpulab select-mode`, card 0 scale store)
+
+For a ResNet-50 critical stream (16 samples, 80 ms deadline) with a MobileNetV3 background (32 samples), all three modes meet the deadline with a large margin (critical p95 23 to 29 ms against a 78 ms
+budget). They differ in background throughput: serial 4132 samples per second, streams 2569, contexts 2125. So on this device and pair the profile ranks the modes the opposite way to the laptop's streams-versus-
+serial story, which is the point of selecting from measured profiles and not fixing a mode. The scale store covers batches 16 to 128 only, so smaller requests (for example 8-sample background) answer "unknown":
+no interpolation across unmeasured cells (design rule 10). Whether the ranking holds in a live run is what the E5 mode runs on the ResNet scenario check.
+

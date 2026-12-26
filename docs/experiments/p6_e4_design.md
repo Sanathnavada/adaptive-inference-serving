@@ -32,3 +32,21 @@ no late arrival, longest pause 0.7 ms, both runs complete on the first try. The 
 Consequences: earlier laptop results (P4, P5) ran without this setting; their runs passed the lag gate, so any stall was below it, but the pauses were not measured. The serve mode
 (`gpulab serve`) has the same long-lived controller and is not changed here; it needs its own decision because its retention is bounded differently.
 
+## Second scenario: phased load (written before its calibration)
+
+The steady scenario cannot separate caps: the floor and all three caps missed 0.0% in calibration. A phased scenario is the case a controller is for
+(`configs/scenarios/p6_dual_phased.toml`): critical MobileNetV3 at 60, 300 and 60 requests per second in total in 12 s phases, 80 ms deadline (busy phase about 71% of one card per card,
+where one card alone misses under 1% of an 80 ms deadline, `p6_floor_r150`), the same ResNet-50 closed-loop background. Rules 1 to 5 above apply unchanged: calibration seeds 17200 and 17201
+(floor 17300 to 17302), held-out seeds 18200 to 18204, the same six policies, the same selection script (`--scenario p6_dual_phased --seed-base 18200 --tag _phased`).
+As in P5.3, a phased scenario only tests the controller if different phases want different caps; with one whole-run figure per run that is not visible here, so if the chosen cap
+misses within the floor band the result is reported as a non-inferiority check, not a win. Phases are not scored separately in this comparison.
+
+## Phased scenario replaced by a tighter one (decided after its calibration, before any held-out run)
+
+Calibration of `p6_dual_phased` (80 ms) in streams mode: the critical stream alone and caps 4, 8 and 16 all missed 0.0% on every seed, so, like the steady scenario, it cannot separate
+policies on safety; only background throughput differs (cap 8 about 1250 samples per second, cap 4 about 910, cap 16 about 790). Its held-out runs were not started (the chain was stopped
+before them) and its calibration outputs are kept as evidence. `p6_dual_phased_tight` is the same load with a 60 ms deadline (`p6_floor_r150` put the critical-only floor under 1% at 71% load
+for 60 to 70 ms); its streams floor measured 0.0% on seeds 17500 to 17502, so the floor is clean and a miss is attributable to background work. Calibration seeds 17400 and 17401, held-out
+18400 to 18404, the same rules and selection script. If no cap misses anything in a mode's calibration, the chain stops before the held-out runs, because a scenario that cannot separate caps
+is not worth held-out time; the owner then decides the scenario.
+

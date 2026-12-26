@@ -1,0 +1,16 @@
+# P6 E5 critical-only floor on the held-out seeds of the ResNet-50 scenario (18800 to 18804), streams mode: how many of the held-out misses the critical stream causes by itself (seed 18803 misses about 4% in every gated setup).
+name = "p6_e5_floor_resnet_streams"
+config = "configs/dual_large.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p6_dual_resnet_floor.toml"]
+repetitions = 5
+seed_base = 18800
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap16"
+
+[policies.control]
+cap = 16
+cap_ladder = [4, 8, 16]

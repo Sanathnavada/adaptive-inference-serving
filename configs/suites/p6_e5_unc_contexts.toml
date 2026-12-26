@@ -1,0 +1,11 @@
+# P6 E5 contexts mode with an ungated background, no MPS. Policy uncontrolled (background runs beside the critical stream, nothing gates it), the setting where stream priority and MPS have work to do; same scenario and seeds 18800 to 18804 as the streams held-out comparison.
+name = "p6_e5_unc_contexts"
+config = "configs/dual_large_contexts.toml"
+expect_mode = "contexts"
+scenarios = ["configs/scenarios/p6_dual_resnet.toml"]
+repetitions = 5
+seed_base = 18800
+cooldown_s = 4.0
+
+[[policies]]
+name = "uncontrolled"

@@ -1,0 +1,11 @@
+# P6 E6 background batch bound of 8 samples, streams mode, default priority. Policy uncontrolled (background runs beside the critical stream); scenario and seeds 18800 to 18804 as the E4 and E5 comparisons, so only the stated variable changes.
+name = "p6_e6_bgq8_streams"
+config = "configs/dual_large_bgq8.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p6_dual_resnet.toml"]
+repetitions = 5
+seed_base = 18800
+cooldown_s = 4.0
+
+[[policies]]
+name = "uncontrolled"

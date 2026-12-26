@@ -1,0 +1,46 @@
+# P6 E4 heavy critical stream on two RTX 3090: critical ResNet-50 (16 samples per request, so one request is one full batch) at 30, 100 and 30 requests per second in total in 12 s phases, 80 ms deadline. ResNet-50 is the model that
+# fills a 3090 most (saturation sweep), so a co-running background model has the least spare compute to take. The busy phase is about 71% of the two cards' ResNet-50 batch-16 capacity. Background: transformer
+# encoder, 4-sample requests, closed loop, 8 outstanding.
+name = "p6_dual_resnet"
+duration_s = 36.0
+warmup_s = 4.0
+drain_timeout_s = 8.0
+repetitions = 2
+seed_base = 17800
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 30.0
+request_samples = 16
+deadline_ms = 80.0
+phase_start_s = 0.0
+phase_end_s = 12.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 100.0
+request_samples = 16
+deadline_ms = 80.0
+phase_start_s = 12.0
+phase_end_s = 24.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 30.0
+request_samples = 16
+deadline_ms = 80.0
+phase_start_s = 24.0
+phase_end_s = 36.0
+
+[[traffic]]
+model_id = "encoder6"
+traffic_class = "background"
+closed_loop = true
+in_flight = 8
+request_samples = 4

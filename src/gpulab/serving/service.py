@@ -109,6 +109,7 @@ class InferenceService:
         warm = {m.id: sorted(m.allowed_batches) for m in (self.registry.get_spec(i) for i in self.registry.ids())}
         sp = self.cfg.stream_priority
         priorities = {"critical": sp.critical, "background": sp.background}
+        shares = {s.model_id: s.thread_percentage for s in self.cfg.mps_shares}
         try:
             # (device config, its workers, slot model binding): one worker per device, or one per model in contexts mode
             started: list[tuple[DeviceConfig, list[WorkerHandle], list[str]]] = []
@@ -122,7 +123,8 @@ class InferenceService:
                         self.cfg.same_instance_overlap, reserve_fraction=self.cfg.memory_reserve_fraction,
                         reserve_min_bytes=self.cfg.memory_reserve_min_bytes, fake_spec=self._fake_spec,
                         expected_uuid=d.expected_uuid,
-                        stream_priorities=priorities if self.cfg.mode == "streams" else {})
+                        stream_priorities=priorities if self.cfg.mode == "streams" else {},
+                        mps_thread_percentage=shares.get(models[0]) if self.cfg.mode == "contexts" else None)
                     h = self.sup.start(wspec)
                     h.wakeup = self._kick.set
                     handles.append(h)

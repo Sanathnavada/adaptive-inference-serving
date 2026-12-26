@@ -56,6 +56,34 @@ class ConfigTest(unittest.TestCase):
         validate_run_config(cfg)
         self.assertEqual(cfg.stream_priority.critical, -1)
 
+    def test_mps_shares_need_contexts_mode_a_resident_model_and_a_valid_percentage(self):
+        share = {"model_id": "a", "thread_percentage": 25}
+        with self.assertRaisesRegex(ConfigError, r"mps_shares only applies to mode"):
+            validate_run_config(build(RunConfig, {**RUN_MIN, "mode": "streams", "worker_slots": 2, "mps_shares": [share]}))
+        with self.assertRaisesRegex(ConfigError, r"not resident on any device"):
+            validate_run_config(build(RunConfig, {**RUN_MIN, "mode": "contexts", "mps_shares": [{**share, "model_id": "zzz"}]}))
+        for bad in (0, 101):
+            with self.assertRaisesRegex(ConfigError, r"within 1 and 100"):
+                validate_run_config(build(RunConfig, {**RUN_MIN, "mode": "contexts", "mps_shares": [{**share, "thread_percentage": bad}]}))
+        with self.assertRaisesRegex(ConfigError, r"may appear once"):
+            validate_run_config(build(RunConfig, {**RUN_MIN, "mode": "contexts", "mps_shares": [share, share]}))
+        cfg = build(RunConfig, {**RUN_MIN, "mode": "contexts", "mps_shares": [share]})
+        validate_run_config(cfg)
+        self.assertEqual(cfg.mps_shares[0].thread_percentage, 25)
+
+    def test_worker_applies_its_mps_share_before_cuda_starts(self):
+        import os
+        from unittest import mock
+
+        from gpulab.runtime.worker import WorkerProcessSpec, apply_mps_share
+        spec = WorkerProcessSpec(0, [], {}, (0,), mps_thread_percentage=30)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CUDA_MPS_ACTIVE_THREAD_PERCENTAGE", None)
+            apply_mps_share(dataclasses.replace(spec, mps_thread_percentage=None))
+            self.assertNotIn("CUDA_MPS_ACTIVE_THREAD_PERCENTAGE", os.environ)
+            apply_mps_share(spec)
+            self.assertEqual(os.environ["CUDA_MPS_ACTIVE_THREAD_PERCENTAGE"], "30")
+
     def test_bool_is_not_an_int(self):
         with self.assertRaises(ConfigError):
             build(RunConfig, {**RUN_MIN, "worker_slots": True})

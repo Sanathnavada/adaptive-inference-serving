@@ -2,6 +2,7 @@
 executes only what the controller reserved. It makes no scheduling decisions. Streams and serial modes run one
 worker per physical GPU; contexts mode runs one worker per model per GPU, each with a single slot."""
 
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -32,6 +33,13 @@ class WorkerProcessSpec:
     fake_spec: object | None = None
     expected_uuid: str | None = None
     stream_priorities: dict[str, int] = field(default_factory=dict)  # traffic class -> CUDA stream priority
+    mps_thread_percentage: int | None = None  # SM share of this process under the CUDA MPS daemon (contexts mode)
+
+
+def apply_mps_share(spec: WorkerProcessSpec) -> None:
+    """The MPS daemon reads this variable when the process creates its CUDA context, so it must be set before the backend is built."""
+    if spec.mps_thread_percentage is not None:
+        os.environ["CUDA_MPS_ACTIVE_THREAD_PERCENTAGE"] = str(spec.mps_thread_percentage)
 
 
 def _make_backend(spec: WorkerProcessSpec):
@@ -70,6 +78,7 @@ def worker_main(spec: WorkerProcessSpec, conn) -> None:
 
     backend = None
     try:
+        apply_mps_share(spec)
         backend = _make_backend(spec)
         backend.prepare(spec.visible_index, spec.slot_ids, gen, spec.stream_priorities)
         infos = {}

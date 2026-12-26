@@ -27,3 +27,10 @@ verdict would hard-code a hardware accident.
 Controller, ledger, policies and accounting stay independent of the mode. Workers differ in shape only (slots in one
 process, or one process per model). Every profile key includes the mode. The rented-host campaign (P6) repeats the
 mode comparison on a larger GPU. Work items: P3.7 (contexts serving mode, stream priority option) and P4 (selection).
+
+## Measured on two RTX 3090 (P6)
+
+The 3090 has the leftover SMs the laptop lacked (a single stream keeps about 60 to 70% of the SMs active, `docs/experiments/p6_host_profiles.md`). With an ungated background on the ResNet-50 scenario,
+putting the critical class on the highest-priority stream cut critical misses from 5.7% to 3.1% in all five held-out seeds for 3% less background work. Under a gate that already keeps background batches
+away from waiting critical work, priority changed nothing. So the option is worth enabling for policies that co-run on purpose, and is selected from the device, as this ADR intended
+(`docs/experiments/p6_e4_e5_results.md`).

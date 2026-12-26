@@ -133,6 +133,12 @@ class DeviceConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class MpsShareConfig:
+    model_id: str
+    thread_percentage: int  # share of the SMs this model's worker may use under the CUDA MPS daemon (1 to 100)
+
+
+@dataclasses.dataclass(frozen=True)
 class BatchClassConfig:
     max_samples: int
     wait_ms: float
@@ -188,6 +194,7 @@ class RunConfig:
     server: ServerConfig = ServerConfig()
     batching: BatchingConfig = BatchingConfig()
     stream_priority: StreamPriorityConfig = StreamPriorityConfig()
+    mps_shares: tuple[MpsShareConfig, ...] = ()  # per-model SM share, contexts mode under an MPS daemon; unset models are unlimited
     adaptive: AdaptiveConfig = AdaptiveConfig()
 
 
@@ -205,6 +212,18 @@ def validate_run_config(cfg: RunConfig) -> None:
     if cfg.mode in {"serial", "contexts"} and cfg.worker_slots != 1:
         raise ConfigError(f"config.worker_slots must be 1 in {cfg.mode} mode (one credit per worker process in "
                           "contexts mode, one in flight per device in serial mode)")
+    if cfg.mps_shares:
+        if cfg.mode != "contexts":
+            raise ConfigError("config.mps_shares only applies to mode = \"contexts\" (one worker process per model)")
+        ids = [s.model_id for s in cfg.mps_shares]
+        if len(set(ids)) != len(ids):
+            raise ConfigError(f"config.mps_shares: a model may appear once, got {ids}")
+        resident = {m for d in cfg.devices for m in d.models}
+        for s in cfg.mps_shares:
+            if s.model_id not in resident:
+                raise ConfigError(f"config.mps_shares: model {s.model_id!r} is not resident on any device ({sorted(resident)})")
+            if not 1 <= s.thread_percentage <= 100:
+                raise ConfigError(f"config.mps_shares[{s.model_id}]: thread_percentage must be within 1 and 100, got {s.thread_percentage}")
     if cfg.stream_priority != StreamPriorityConfig() and cfg.mode != "streams":
         raise ConfigError("config.stream_priority only applies to mode = \"streams\" (one process, several streams); "
                           f"mode is {cfg.mode!r}")

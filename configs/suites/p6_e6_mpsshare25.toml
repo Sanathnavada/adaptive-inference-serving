@@ -1,0 +1,11 @@
+# P6 E6 contexts mode under MPS with only the background worker (encoder6) limited to 25% of the SMs; the critical worker is unlimited. Policy uncontrolled; scenario and seeds 18800 to 18804 as the E4 and E5 comparisons.
+name = "p6_e6_mpsshare25"
+config = "configs/dual_large_contexts_mps25.toml"
+expect_mode = "contexts"
+scenarios = ["configs/scenarios/p6_dual_resnet.toml"]
+repetitions = 5
+seed_base = 18800
+cooldown_s = 4.0
+
+[[policies]]
+name = "uncontrolled"

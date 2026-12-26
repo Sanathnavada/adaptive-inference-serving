@@ -1,0 +1,45 @@
+# P6 E4 phased load on two RTX 3090: critical MobileNetV3 at 60, 300 and 60 requests per second in total in 12 s phases, 80 ms deadline. The busy phase is about 71% of one card per card
+# when balanced, where one card alone misses under 1% of an 80 ms deadline (p6_floor_r150). Background: ResNet-50, 2-sample requests, closed loop, 8 outstanding.
+name = "p6_dual_phased"
+duration_s = 36.0
+warmup_s = 4.0
+drain_timeout_s = 8.0
+repetitions = 2
+seed_base = 17200
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 60.0
+request_samples = 16
+deadline_ms = 80.0
+phase_start_s = 0.0
+phase_end_s = 12.0
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 300.0
+request_samples = 16
+deadline_ms = 80.0
+phase_start_s = 12.0
+phase_end_s = 24.0
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 60.0
+request_samples = 16
+deadline_ms = 80.0
+phase_start_s = 24.0
+phase_end_s = 36.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 8
+request_samples = 2

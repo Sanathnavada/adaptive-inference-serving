@@ -14,3 +14,7 @@ fastapi 0.141.1, starlette 1.6.0, pydantic 2.13.5, uvicorn 0.53.0, h11 0.16.0. T
 versions named in the design (fastapi newer, pydantic 2.14.4, uvicorn 0.58.0). Nothing in the API depends on a
 newer release; the P7 host should record whichever versions it installs. `gpulab serve` runs one uvicorn worker on
 loopback (`asyncio` loop, `h11`), because the service process owns the GPUs.
+
+P6 rented host (Vast.ai, 2x RTX 3090, 82 SMs, native Ubuntu 22.04 VM, root): NVIDIA driver 575.51.03 (CUDA 12.9), which is older than the host listing said and too old for the cu130 torch build, so the host
+venv uses torch 2.14.1+cu126 and torchvision 0.29.1+cu126 (installed into the host project venv, not borrowed). Results from the host therefore come from a different torch build than the laptop's. Nsight Systems
+2025.3.2 works and gives SM activity; Nsight Compute 2025.3.1 refuses to run on this driver (a newer driver or an older Nsight Compute is needed). DCGM profiling metrics are not available on GeForce cards.

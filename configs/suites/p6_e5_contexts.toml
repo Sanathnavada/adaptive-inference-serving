@@ -1,0 +1,16 @@
+# P6 E5 contexts mode, no MPS. Same scenario, policy (controlled_gate cap 16, the calibration-chosen cap) and seeds 18800 to 18804 as the streams held-out comparison, so only the stated variable changes.
+name = "p6_e5_contexts"
+config = "configs/dual_large_contexts.toml"
+expect_mode = "contexts"
+scenarios = ["configs/scenarios/p6_dual_resnet.toml"]
+repetitions = 5
+seed_base = 18800
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap16"
+
+[policies.control]
+cap = 16
+cap_ladder = [4, 8, 16]
