@@ -56,6 +56,11 @@ class ConfigTest(unittest.TestCase):
         validate_run_config(cfg)
         self.assertEqual(cfg.stream_priority.critical, -1)
 
+    def test_gc_idle_sweep_gap_must_not_be_negative(self):
+        with self.assertRaisesRegex(ConfigError, r"gc_idle_sweep_s must be >= 0"):
+            validate_run_config(build(RunConfig, {**RUN_MIN, "server": {"gc_idle_sweep_s": -1.0}}))
+        validate_run_config(build(RunConfig, {**RUN_MIN, "server": {"gc_idle_sweep_s": 0.0}}))
+
     def test_mps_shares_need_contexts_mode_a_resident_model_and_a_valid_percentage(self):
         share = {"model_id": "a", "thread_percentage": 25}
         with self.assertRaisesRegex(ConfigError, r"mps_shares only applies to mode"):

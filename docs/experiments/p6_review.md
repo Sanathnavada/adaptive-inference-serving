@@ -10,7 +10,7 @@ Re-read: `p6_host_plan.md`, `p6_host_profiles.md`, `p6_e4_design.md`, `p6_e4_e5_
 | Parallel profiling on both cards does not disturb timings | observed (cross-check) |
 | The torch cu126 build on the host gives the same relative behaviour as the laptop's cu130 build | unchecked; absolute times are not compared across machines |
 | One VM neighbourhood: no other tenant disturbed timing | unchecked; the host sampler logged clocks, power and throttle reasons for every run, the drift gate flagged one-off slowdowns, no throttling alert fired |
-| Python garbage-collector stalls affect only the controller | inferred and fixed in `run_live`; serve mode and the earlier laptop campaigns were not re-measured |
+| Python garbage-collector stalls affect only the controller | inferred and fixed in `run_live` and in serve mode (freeze after start, idle sweep); the earlier laptop campaigns were not re-measured |
 | The ResNet-50 scenario is representative of "heavy" critical work | not verified; it is one model mix and one arrival shape |
 
 ## Other seats
@@ -41,7 +41,22 @@ Must fix now: none that invalidates a result.
 Add to the plan:
 - P6.6 (the interference policy on two cards): make the profile store per device, then run the interference policy and the co-run admission against the cap in the ResNet scenario, where co-running has something to win. Also combine the background batch bound (E6, the cheapest lever found) with the strict gate; it was tested with an ungated background only. The per-process MPS share is built (`mps_shares`) and measured (worse than the gate).
 - P6.5 (clean-up): fold the flat scenarios into one calibration note; keep the files.
-- Serve mode needs the same garbage-collector treatment (freeze after start, tuned thresholds) or a measurement showing it is not needed.
+- Serve mode garbage-collector treatment: done (freeze after start, idle sweep; `p6_e4_design.md`). Flat P6 scenarios: indexed in `p6_e4_e5_results.md`; all findings collected in `results_summary.md`.
 - P7 final campaign: choose scenarios by the floor and a load that makes background work cost deadlines, using the calibration rule, on both devices; do not reuse the flat loads.
 
 Known limits: placement comparison not run (every placement fits, and the busy phase needs both cards); Nsight Compute did not run on this driver; CUDA graphs, Triton and FP16 behaviour beyond the occupancy probe were not run; contexts mode has no cap calibrated on the ResNet scenario.
+
+## Review of the serve-mode collector guard and the documents
+
+Re-grounded against the code (`serving/gc_guard.py`, `service.py`, `bench/live.py`), the design and the plan. Findings:
+
+- **Must fix now (done).** `run_live` and the new serve guard would have been two copies of the freeze, threshold and pause-monitor code; both now use `GcGuard`. A sweep's own pause is not counted as a pause a request suffers.
+- **Assumption, observed.** Freezing makes a full collection cheap when the working set is small (53 ms to 0.2 ms on a 300 000 object heap). Serve mode drops finished ledger rows, so the working set is small.
+- **Assumption, inferred and untested.** The 30 s idle interval and flat memory over days. A long serve run on real GPUs is the test; until then the interval is a config value, not a tuned one. A request arriving during a sweep waits for it; with a frozen heap that is sub-millisecond, but a service with a huge unfrozen working set would not get that.
+- **Seat: operator in an incident.** Status now shows the pause and sweep counters, so a latency complaint can be checked against collector pauses first.
+- **Seat: a larger problem.** Frozen objects are never collected until `stop`; anything created before the freeze and later dropped stays in memory. Startup objects are the models, config and registry, which live for the process, so this is accepted.
+- **Bias.** The micro-measurement and the fake-backend serve check were made by me on one machine; the fake backend does not allocate like real tensor descriptors. Known limit, recorded above.
+- **Test stability.** `test_live_fake.py` failed once in a full pass and passed nine reruns; the failing test was not captured and stays unidentified. Add to the plan: capture the failing test name when it recurs (P7 harness tidy-up).
+- **Documents.** The README now states problem, hypotheses, architecture, commands, requirements, results and limits; `results_summary.md` collects every finding with its report. Every number in the summary was checked against the linked report. Not verified: the 50 ms laptop floor figure (4 to 5%) is taken from the P5.0 report without a re-read of its raw runs.
+- **Sources.** [Close](https://making.close.com/posts/taming-the-python-gc/), [Rippling](https://www.rippling.com/blog/the-garbage-collector-fights-back), [Instagram](https://instagram-engineering.com/dismissing-python-garbage-collection-at-instagram-4dca40b29172) (search summaries and one engineering post each; thin evidence for the idle-sweep pattern itself, which no source evaluated).
+

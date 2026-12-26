@@ -41,6 +41,18 @@ class ApiTest(unittest.TestCase):
         self.addCleanup(c.__exit__, None, None, None)
         return c
 
+    def test_serve_mode_guards_the_collector_and_sweeps_while_idle(self):
+        c = self.client(server=dataclasses.replace(load_run_config(ROOT / "configs/fake.toml").server, gc_idle_sweep_s=0.05))
+        time.sleep(0.4)
+        gc_state = c.get("/v1/status").json()["gc"]
+        self.assertGreaterEqual(gc_state["gc_idle_sweeps"], 1)
+        self.assertFalse(gc_state["gc_full_collections_deferred"])
+
+    def test_sweeping_can_be_turned_off(self):
+        c = self.client(server=dataclasses.replace(load_run_config(ROOT / "configs/fake.toml").server, gc_idle_sweep_s=0.0))
+        time.sleep(0.3)
+        self.assertEqual(c.get("/v1/status").json()["gc"]["gc_idle_sweeps"], 0)
+
     def test_health_ready_models_status(self):
         c = self.client()
         self.assertEqual(c.get("/health").json(), {"status": "alive"})

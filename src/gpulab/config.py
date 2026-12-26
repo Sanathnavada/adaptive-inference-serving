@@ -123,6 +123,7 @@ class ServerConfig:
     response_timeout_ms: int = 30000
     journal_segment_mib: int = 64  # serve mode rotates the journal at this size
     journal_max_segments: int = 0  # 0 keeps every segment; a positive cap deletes the oldest and records it
+    gc_idle_sweep_s: float = 30.0  # serve mode runs a full garbage collection this often while nothing is outstanding; 0 never does
 
 
 @dataclasses.dataclass(frozen=True)
@@ -231,6 +232,8 @@ def validate_run_config(cfg: RunConfig) -> None:
         raise ConfigError("config.stream_priority values must be <= 0 (0 is default priority, more negative is higher)")
     if cfg.server.host not in {"127.0.0.1", "localhost", "::1"}:
         raise ConfigError("config.server.host must be loopback: the service has no authentication or TLS")
+    if cfg.server.gc_idle_sweep_s < 0:
+        raise ConfigError(f"config.server.gc_idle_sweep_s must be >= 0 (0 never sweeps), got {cfg.server.gc_idle_sweep_s}")
     if cfg.worker_slots < 1:
         raise ConfigError("config.worker_slots must be >= 1")
     if not 0 <= cfg.worker_restart_max <= 10 or cfg.worker_restart_backoff_ms < 0:

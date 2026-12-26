@@ -20,6 +20,7 @@ from gpulab.runtime.models import ModelRegistry
 from gpulab.runtime.supervisor import Supervisor, WorkerHandle
 from gpulab.runtime.transport import BURN, COMPLETE, ERROR, EXECUTE
 from gpulab.runtime.worker import WorkerProcessSpec
+from gpulab.serving.gc_guard import GcGuard
 from gpulab.serving.ledger import Ledger, LedgerEntry
 from gpulab.serving.policies import PolicyConfig, SoloCosts, make_policy
 from gpulab.serving.scheduler import Scheduler
@@ -67,6 +68,7 @@ class InferenceService:
         self._kick = threading.Event()
         self._stop = threading.Event()
         self._futures: dict[str, Future] = {}
+        self._gc: GcGuard | None = None
         self._burned: set[int] = set()  # worker ids that finished burn-in
         self._route: dict[tuple[str, int], WorkerHandle] = {}  # (device uuid, slot id) -> worker serving that slot
         self._uuid_of_index: dict[int, str] = {}  # visible_index -> the physical GPU it resolved to at start
@@ -161,6 +163,10 @@ class InferenceService:
         self._bind_profile(policy)
         self._thread = threading.Thread(target=self._loop, name="scheduler", daemon=True)
         self._thread.start()
+        if self._serve_mode:  # a long-lived server freezes its startup objects out of full collections and sweeps while idle
+            sweep_s = self.cfg.server.gc_idle_sweep_s
+            self._gc = GcGuard(idle_sweep_s=sweep_s if sweep_s > 0 else None)
+            self._gc.start()
 
     def _bind_profile(self, policy) -> None:
         """Give a profile-aware policy its cost model. A missing, unreadable or foreign profile is not an error here:
@@ -218,6 +224,8 @@ class InferenceService:
             fut.set_exception(ServiceClosed("service stopped before the request finished"))
         self._futures.clear()
         self.journal.close()
+        if self._gc is not None:
+            self._gc.stop()
         return unfinished
 
     # ---- thread-safe entry points ----
@@ -271,6 +279,8 @@ class InferenceService:
                 self._drain_workers(now)
                 self.sched.on_tick(now)
                 self.sched.dispatch(now)
+                if self._gc is not None and not self._inbox:
+                    self._gc.idle_sweep(self.ledger.outstanding, time.monotonic())
                 if self._stop.is_set() and not self._inbox:
                     return
         except BaseException as exc:  # noqa: BLE001 - recorded; the run becomes invalid rather than silently stalling
@@ -296,7 +306,8 @@ class InferenceService:
                               "ipc_full": self.sched.stats.ipc_full,
                               "ignored_completions": self.sched.stats.ignored_completions,
                               "worker_failures": self.sched.stats.worker_failures,
-                              "worker_restarts": self.worker_restarts}})
+                              "worker_restarts": self.worker_restarts},
+                    **({"gc": self._gc.stats()} if self._gc is not None else {})})
                 continue
             if kind == "cancel":
                 self.sched.cancel(a, now)

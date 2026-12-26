@@ -30,7 +30,16 @@ until the run ends and records `gc_pause_max_ms`, `gc_collections_by_generation`
 no late arrival, longest pause 0.7 ms, both runs complete on the first try. The pre-fix outputs are kept (`e4_*.pre_gc_fix` on the host and in the archive) and are not used.
 
 Consequences: earlier laptop results (P4, P5) ran without this setting; their runs passed the lag gate, so any stall was below it, but the pauses were not measured. The serve mode
-(`gpulab serve`) has the same long-lived controller and is not changed here; it needs its own decision because its retention is bounded differently.
+(`gpulab serve`) has the same long-lived controller and needed its own decision, because its retention is bounded differently.
+
+Serve mode. A long-lived server cannot defer full collections for ever: cyclic garbage would pile up with no end to the run. Practice matches this: teams that run Python web servers freeze startup objects and
+raise young-generation thresholds, and the one that disabled collection outright (Instagram) hit libraries re-enabling it and memory growth, then moved to freezing before fork. Sources: [Close](https://making.close.com/posts/taming-the-python-gc/),
+[Rippling](https://www.rippling.com/blog/the-garbage-collector-fights-back), [Instagram](https://instagram-engineering.com/dismissing-python-garbage-collection-at-instagram-4dca40b29172). Serve mode therefore keeps the
+interpreter's thresholds, freezes what exists once the workers are ready, and runs a full collection from the scheduler thread when nothing is outstanding and `server.gc_idle_sweep_s` (default 30 s, 0 never) has passed
+(`serving/gc_guard.py`, shared with `run_live`, which still defers full collections because a run is bounded). Serve mode drops finished ledger rows, so what a full collection scans is the startup heap, which is frozen,
+plus the working set of outstanding requests. On a 300 000 object startup heap one full collection took 53 ms unfrozen and 0.2 ms frozen (CPU micro-measurement, one machine); 3200 requests through `gpulab serve`
+on the fake backend gave a longest pause of 0.75 ms, and one idle sweep ran 30 s after the load stopped. The status endpoint reports the same fields as the run quality block. Not measured: a long serve run on real
+GPUs, so the idle interval and the claim that retained memory stays flat over days are untested.
 
 ## Second scenario: phased load (written before its calibration)
 

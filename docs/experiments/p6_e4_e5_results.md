@@ -13,6 +13,8 @@ comparison, below), the phased 60, 300, 60 at 80 ms, the same at 60 ms, and a 60
 only in background work (cap 8 about 1200 samples per second, cap 4 about 880, cap 16 about 770 on the phased loads), so the selection rule picks the cap with the most background.
 The chain stops before held-out runs when no cap misses anything, so no held-out time went to them. These are properties of this device and these loads, not evidence about
 tighter hardware or heavier traffic.
+The flat scenarios stay in the repository so their calibration can be reproduced: `p6_dual_phased`, `p6_dual_phased_tight` and `p6_dual_phased_hot` (each with a `_floor` twin) and `p6_floor_r60` to `r240`,
+run by the suites `p6_e4_cal_*` and `p6_e4_floor_*` (phased, tight and hot) and `p6_floor_streams`. The scenarios that separated policies are `p6_dual_r240_d50` (steady, held-out) and `p6_dual_resnet`.
 
 ## Steady 240 per second, 50 ms, held-out seeds 18000 to 18004 (both modes)
 

@@ -1,41 +1,65 @@
 # CoServe: Adaptive GPU Inference Lab
 
-Multi-model GPU serving, interference-aware scheduling and SLO-aware control, built to measure what each
-actually buys over simpler policies. Design: [docs/design.md](docs/design.md). Build plan: [docs/implementation_plan.md](docs/implementation_plan.md).
-Environment notes: [docs/environment.md](docs/environment.md).
+A single-host system that serves several real models on one or more NVIDIA GPUs and measures whether interference profiles and an SLO
+controller beat simpler scheduling policies. An honest negative result is a valid outcome, and so far it is the outcome: see Results.
+
+Design: [docs/design.md](docs/design.md). Build plan and acceptance: [docs/implementation_plan.md](docs/implementation_plan.md).
+Environment: [docs/environment.md](docs/environment.md). Project rules for contributors: [CLAUDE.md](CLAUDE.md).
+
+## The question and the hypotheses
+
+Requests come in two classes: **critical** (has a deadline) and **background** (can wait, but its progress is worth something). The lab asks whether, on a shared GPU,
+1. directional solo and pair profiles of the models let a scheduler admit background work without costing critical deadlines, and
+2. a bounded feedback controller keeps deadlines while recovering more background work than the best fixed limit.
+
+Each is compared against strong simple policies (FIFO, round robin, least work, an ungated background, a static gate with a small background cap, a paced background) in the same scheduler, on the same seeded arrivals.
+
+## How it is built
+
+One CPU-only **controller process** and one CUDA **worker process** per GPU (or per model per GPU in `contexts` mode).
+- The controller owns every piece of state (request ledger, queues, batching, policy, credits). A single scheduler thread is the only writer; HTTP and the benchmark are thin adapters that hand it messages.
+- Workers only execute: one command per free slot, no queue, no policy. Execution modes are configurable: `serial`, `streams` (non-default CUDA streams in one process), `contexts` (one process per model), with MPS optional on native Linux.
+- Every run writes an append-only journal and an immutable manifest; every reported number is recomputed from the raw files (`gpulab validate`). Time is one monotonic clock in integer nanoseconds.
+- Models: ResNet-50, MobileNetV3-Large and a 6-layer transformer encoder with seeded random weights (performance only, never an accuracy claim).
+
+## Quick start
+
+Needs Python 3.12. Core has no third-party dependencies; torch is the optional `gpu` extra (the local venv borrows an install, see `docs/environment.md`), FastAPI and uvicorn serve the API.
 
 ```bash
 uv venv --python 3.12   # then see docs/environment.md for the torch setup
-.venv/bin/gpulab doctor
+.venv/bin/gpulab doctor --config configs/local.toml
 .venv/bin/python -m unittest discover -s tests/unit
+.venv/bin/python -m unittest discover -s tests/integration
 ```
 
+A run on fake workers needs no GPU and is never performance evidence:
+
 ```bash
-.venv/bin/python -m unittest discover -s tests/integration
 .venv/bin/gpulab run --config configs/fake.toml --scenario configs/scenarios/historical_15.toml --out runs/demo
 .venv/bin/gpulab validate runs/demo
 ```
 
-Serve the API on loopback and run a policy matrix:
+On a GPU, compare policies, serve the API on loopback, profile and rank execution modes:
 
 ```bash
-.venv/bin/gpulab serve --config configs/local.toml --policy uncontrolled --out runs/serve1
 .venv/bin/gpulab matrix --suite configs/suites/screen_local.toml --out runs/screen
-.venv/bin/gpulab calibrate-pace --suite configs/suites/screen_local.toml --scenario configs/scenarios/smoke_mixed.toml --out runs/pace_cal
-.venv/bin/gpulab export runs/screen/smoke_mixed__static_gate__rep0
+.venv/bin/gpulab serve --config configs/local.toml --policy static_gate --out runs/serve1
+.venv/bin/gpulab profile --help ; .venv/bin/gpulab select-mode --help
+.venv/bin/gpulab report runs/screen ; .venv/bin/gpulab export runs/screen/<one run>
 ```
 
-Status: P0 (doctor), P1 (contracts, config, traces, ledger, journal, accounting, validation, fake runs) and P2
-(real model execution: seeded models with weight hashes, stream-slot backend with event completion and no hot-path
-device sync, measured memory plan, spawned CUDA workers with a bounded IPC supervisor, CUDA lab) are done and tested on
-the local GTX 1650. P3 (queues, batching, single-writer scheduler actor, six baseline policies, live service, HTTP API, suite runner) is
-implemented and tested, including the `contexts` mode (one worker process per model) and a per-class stream priority
-option. Benchmarks can also drive the service over loopback HTTP (`--ingress http`), an interrupted run keeps its
-evidence as a `partial` run, and `gpulab export` writes CSV views. Pace calibration matches the gated rate on the real GPU within about 4% on median (see CLAUDE.md section 11). Fake runs are labelled
-`cpu_fake` and are never performance evidence. First finding: extra CUDA streams gave no throughput gain on this
-laptop GPU (see `docs/experiments/cuda_lab.md`).
+Policies: `fifo_serial`, `round_robin`, `least_work`, `uncontrolled`, `static_gate`, `paced`, `interference`, `controlled_gate`, `adaptive`.
 
-P4 (profiles and interference-aware scheduling) is built: `gpulab profile` measures solo and pair costs per execution mode
-into an immutable, device-fingerprinted store, the `interference` policy uses it to admit background work and bound the
-background batch size, `gpulab select-mode` ranks modes for a workload and `gpulab profile-check` compares predictions
-with held-out runs. The held-out GPU comparison against the simpler policies showed the profile predicts well but the first admission rule loses to a tuned static gate (`docs/experiments/p4_evaluation.md`). A queue-aware rule cut misses from 24% to 8% but still loses to a static gate with background batch 2 at matched background work (`docs/experiments/p4_evaluation_v2.md`, ADR 005), so the strict small-cap gate is the baseline for P5. P5.0 (scenario calibration, `docs/experiments/p5_scenario_calibration.md`) and P5.1 (window measurements, the controlled gate and the harness quality gates, `docs/experiments/p5_1_gate_checks.md`) are done. P5.2 built the `adaptive` controller (`docs/experiments/p5_2_control_loop.md`) and P5.3 compared it with fixed caps on held-out seeds: it did not beat the best fixed cap on this GPU (`docs/experiments/p5_3_results.md`, ADR 006), so the strict gate with a calibration-chosen cap is the default and `adaptive` stays a supported option. A crashed worker can be restarted (off by default). P6 and P7 need the rented two-GPU host (`docs/rental_runbook.md`).
+## Results
+
+Short version on the two devices measured (GTX 1650 laptop under WSL2; two RTX 3090 on a native Linux VM): a strict gate with a small background cap, chosen on calibration seeds, reached the
+critical-only deadline floor wherever background work could cost a deadline, and neither the profile-driven `interference` policy nor the `adaptive` controller beat it. They stay supported, configurable options.
+Priority, MPS and a background batch bound only matter when the background is ungated. Findings, numbers and limits are collected in
+[docs/experiments/results_summary.md](docs/experiments/results_summary.md); per-experiment reports are in `docs/experiments/`, decisions in `docs/adr/`.
+
+## Status, scope and limits
+
+P0 to P6 are done and tested; P7 (a frozen final campaign on rented hardware) is not run. Open on the roadmap: the interference policy on two cards, the placement comparison, CUDA graphs, Nsight Compute and a Triton baseline.
+Not goals: LLM decoding, tensor or pipeline parallelism, multi-node, training, public serving. Results are evidence about the measured devices and workloads only; `serve` is loopback-only and has no authentication.
+`tests/gpu` needs a real GPU and is never run during a timed benchmark. Raw run directories are not in the repository (`runs/` is ignored); `gpulab pack` archives them with checksums.
