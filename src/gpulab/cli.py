@@ -76,6 +76,9 @@ def main(argv: list[str] | None = None) -> int:
     profile.add_argument("--profile", required=True, help="profile campaign config (configs/profiles/*.toml)")
     profile.add_argument("--out", required=True, help="campaign directory (resumes if it already holds finished runs)")
     profile.add_argument("--build-only", action="store_true", help="aggregate existing runs without running anything")
+    profile.add_argument("--check-only", action="store_true",
+                         help="verify a finished campaign against its plan (every run present, complete and serving, every cell in the "
+                              "store); runs and builds nothing")
 
     check = sub.add_parser("profile-check", help="compare a profile's predictions with held-out run directories")
     check.add_argument("--store", required=True)
@@ -199,10 +202,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "profile":
         from gpulab.config import load_profile_config
         from gpulab.errors import GpuLabError
-        from gpulab.profile.runner import build_profile_store, plan_profile_runs, run_profile_campaign
+        from gpulab.profile.runner import build_profile_store, check_campaign, plan_profile_runs, run_profile_campaign
 
         try:
             pc = load_profile_config(args.profile)
+            if args.check_only:
+                problems = check_campaign(pc, args.out)
+                for problem in problems:
+                    print(f"PROBLEM: {problem}", file=sys.stderr)
+                print("campaign check: " + (f"{len(problems)} problems" if problems else "ok"))
+                return 1 if problems else 0
             if not args.build_only:
                 planned, cut = plan_profile_runs(pc)
                 print(f"{len(planned)} runs planned" + (f" ({cut} more cut by max_runs)" if cut else ""), flush=True)
@@ -211,11 +220,16 @@ def main(argv: list[str] | None = None) -> int:
                 for e in bad:
                     print(f"run {e['run']}: {e['status']} {e.get('error', '')}", file=sys.stderr)
             path = build_profile_store(args.out)
+            problems = check_campaign(pc, args.out, path.name)
         except (GpuLabError, FileExistsError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         print(f"profile store: {path}")
-        return 0
+        for problem in problems:
+            print(f"PROBLEM: {problem}", file=sys.stderr)
+        if problems:
+            print(f"profile campaign NOT USABLE: {len(problems)} problems (see PROBLEM lines)", file=sys.stderr)
+        return 1 if problems else 0
 
     if args.cmd == "profile-check":
         from gpulab.errors import GpuLabError

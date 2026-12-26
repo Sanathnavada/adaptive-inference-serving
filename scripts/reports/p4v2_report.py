@@ -1,7 +1,7 @@
 """Summarize the P4 v2 held-out comparison per seed and as medians (min to max), plus the queue split. Reuses the
-helpers of scripts/p4_report.py.
+helpers of scripts/reports/p4_report.py.
 
-    .venv/bin/python scripts/p4v2_report.py ~/archives/gpulab/p4v2_eval_2026-12-25
+    .venv/bin/python scripts/reports/p4v2_report.py ~/archives/gpulab/p4v2_eval_2026-12-25
 """
 
 import glob

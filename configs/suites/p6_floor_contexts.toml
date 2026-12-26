@@ -1,0 +1,11 @@
+# P6 floor calibration on one RTX 3090 (run with CUDA_VISIBLE_DEVICES set to one card): the critical stream alone at four loads, 28% to 85% of what one card serves (about 210 requests per second of 16 samples). Calibration seeds 16000+ are disjoint from every earlier block.
+name = "p6_floor_contexts"
+config = "configs/host_contexts.toml"
+expect_mode = "contexts"
+scenarios = ["configs/scenarios/p6_floor_r60.toml", "configs/scenarios/p6_floor_r120.toml", "configs/scenarios/p6_floor_r150.toml", "configs/scenarios/p6_floor_r180.toml"]
+repetitions = 3
+seed_base = 16000
+cooldown_s = 3.0
+
+[[policies]]
+name = "static_gate"

@@ -26,7 +26,7 @@ floor at 36/s. Streams mode only at first; contexts follows if the streams resul
 6. Ablation: the same controller with a slower restore (`exit_low_ticks` 8 and `cooldown_ms` 6000), to measure what the
    restore probing costs.
 
-**What would count as a win (thresholds fixed here, computed by `scripts/p5_3_report.py --verdict`):** compared with the
+**What would count as a win (thresholds fixed here, computed by `scripts/reports/p5_3_report.py --verdict`):** compared with the
 baseline cap on the same seed blocks, a policy
 - **wins on safety** if its background throughput is within 1% of the baseline's or higher in every block, and its miss
   ratio is lower in more than half the blocks and not higher by more than 0.5 points in any;

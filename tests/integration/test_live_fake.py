@@ -39,6 +39,25 @@ class LiveFakeTest(unittest.TestCase):
         self.assertEqual(s["quality"]["arrivals_delivered"], s["quality"]["arrivals_planned"])
         self.assertEqual(s["execution_kind"], "cpu_fake")
 
+    def test_the_run_records_garbage_collection_pauses_and_leaves_no_callback_behind(self):
+        import gc
+        before = (len(gc.callbacks), gc.get_threshold())
+        s = run_live(self.cfg, self.sc, self.reg, 1, self.tmp / "gc", PolicyConfig("uncontrolled"))
+        self.assertEqual((len(gc.callbacks), gc.get_threshold()), before)  # callback and thresholds restored
+        self.assertEqual(gc.get_freeze_count(), 0)  # nothing is left frozen after the run
+        self.assertTrue(s["quality"]["gc_full_collections_deferred"])
+        self.assertEqual(s["quality"]["gc_collections_by_generation"][2], 0)  # no full collection during the run
+        self.assertGreaterEqual(s["quality"]["gc_pause_max_ms"], 0.0)
+        self.assertEqual(len(s["quality"]["gc_collections_by_generation"]), 3)
+
+    def test_a_run_in_which_every_request_is_rejected_is_invalid_not_complete(self):
+        sc = dataclasses.replace(self.sc, traffic=[TrafficConfig("resnet50", "critical", "periodic", 20.0, 3, 200.0)])  # 3 is not a supported batch
+        s = run_live(self.cfg, sc, self.reg, 1, self.tmp / "rej", PolicyConfig("uncontrolled"))
+        manifest = json.loads((self.tmp / "rej/manifest.json").read_text())
+        self.assertEqual(s["classes"]["all"]["succeeded"], 0)
+        self.assertEqual(manifest["status"], "invalid")
+        self.assertIn("no request succeeded", manifest["invalidation_reason"])
+
     def with_uuids(self, uuids):
         devices = [DeviceConfig(d.visible_index, d.models, u) for d, u in zip(self.cfg.devices, uuids)]
         return dataclasses.replace(self.cfg, devices=devices)

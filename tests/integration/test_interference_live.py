@@ -9,7 +9,6 @@ from gpulab.bench.live import run_live
 from gpulab.config import ScenarioConfig, TrafficConfig, load_run_config
 from gpulab.observe.derive import load_events
 from gpulab.observe.validate import validate_run
-from gpulab.profile.keys import DeviceFingerprint
 from gpulab.profile.runner import build_profile_store, run_profile_campaign
 from gpulab.profile.store import ProfileStore, write_store
 from gpulab.runtime.models import ModelRegistry

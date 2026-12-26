@@ -84,7 +84,7 @@ src/gpulab/
 configs/      # models.toml, local.toml, fake.toml, scenarios/, suites/, policies/
 docs/         # design.md, implementation_plan.md, environment.md, adr/, experiments/
 experiments/  # prior/ (pointers only), cuda/ (learning scripts and results), contexts/ (separate-process runner)
-scripts/      # run_reproduction.py (P0.4 matrix), http_overhead.py
+scripts/      # campaigns/ (P0 reproduction and comparison launchers), reports/ (per-experiment summaries of raw runs), http_overhead.py
 tests/        # unit/ (CPU, fast), integration/ (fake workers, IPC, API), gpu/ (real CUDA)
 runs/         # ignored; every run directory is new and immutable
 ```

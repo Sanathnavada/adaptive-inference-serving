@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from gpulab.runtime.backend import MemorySnapshot, ResidencyInfo
 from gpulab.runtime.models import ModelSpec
-from gpulab.types import Batch, Completion, ModelKey, Result, SlotKey
+from gpulab.types import Batch, Completion, ModelKey, Result
 
 
 @dataclass(frozen=True)
@@ -37,12 +37,6 @@ class FakeWorker:
     def __init__(self, device_uuid: str, spec: FakeWorkerSpec, slots: int, generation: int = 1) -> None:
         self.device_uuid, self.spec, self.generation = device_uuid, spec, generation
         self._slots: list[tuple[str, str] | None] = [None] * slots  # (batch_id, model_id) per busy slot
-
-    def slot_key(self, slot_id: int) -> SlotKey:
-        return SlotKey(self.device_uuid, self.generation, slot_id)
-
-    def free_slot(self) -> int | None:
-        return next((i for i, s in enumerate(self._slots) if s is None), None)
 
     def submit(self, batch: Batch, now_ns: int) -> int:
         """Occupy the batch's slot and return its completion time."""

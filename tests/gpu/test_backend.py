@@ -1,3 +1,4 @@
+import os
 import time
 import unittest
 from unittest import mock
@@ -14,20 +15,21 @@ if HAVE_CUDA:
 
 MODELS = ("resnet50", "mobilenet_v3_large", "encoder6")
 SIZES = [1, 2, 4, 8]
+REGISTRY = os.environ.get("GPULAB_TEST_REGISTRY", "configs/models.toml")  # configs/models_large.toml checks the large-host batch sizes
 
 
 @requires_cuda
 class BackendTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.reg = ModelRegistry.load(ROOT / "configs/models.toml")
+        cls.reg = ModelRegistry.load(ROOT / REGISTRY)
         cls.be = TorchBackend(fixture_mode="host", output_mode="tensor")
         cls.be.prepare(0, (0, 1))
         cls.infos = {}
         for m in MODELS:
             spec = cls.reg.get_spec(m)
             cls.infos[m] = cls.be.load(spec)
-            cls.be.warm(spec.key, SIZES)
+            cls.be.warm(spec.key, [n for n in SIZES if n in spec.allowed_batches] + [max(spec.allowed_batches)])
         cls.slot = [SlotKey(cls.be.device_uuid, 1, i) for i in range(2)]
         cls.ref_fixtures = FixtureProvider()
 
@@ -95,6 +97,15 @@ class BackendTest(unittest.TestCase):
                 c = self.run_batch(b, 0)
                 errs = [self.assert_matches(m, r, res) for r, res in zip(b.requests, c.results)]
                 print(f"\n  {m}: batch-of-4 vs single, max error / output scale = {max(errs):.3e}")
+
+    def test_largest_supported_batch_equals_reference(self):
+        for m in MODELS:
+            with self.subTest(model=m):
+                top = max(self.reg.get_spec(m).allowed_batches)
+                b = make_batch(self.reg, m, 1, [top // 2, top - top // 2], 4, self.slot[0])
+                c = self.run_batch(b, 0)
+                errs = [self.assert_matches(m, r, res) for r, res in zip(b.requests, c.results)]
+                print(f"\n  {m}: batch of {top} vs reference, max error / output scale = {max(errs):.3e}")
 
     def test_different_inputs_give_different_outputs(self):
         b = make_batch(self.reg, "resnet50", 1, [1, 2], 3, self.slot[0])

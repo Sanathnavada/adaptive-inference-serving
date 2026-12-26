@@ -1,6 +1,6 @@
 """P0.4 reproduction: the historical protect shape on the separate-process (contexts) runner and on the serving
 runtime, same trace per seed, condition order shuffled per seed block. One GPU job at a time, results in a new
-directory. Usage: python scripts/run_reproduction.py --out ~/archives/gpulab/p04_reproduction [--seeds 15000 15001 15002]"""
+directory. Usage: python scripts/campaigns/run_reproduction.py --out ~/archives/gpulab/p04_reproduction [--seeds 15000 15001 15002]"""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PY, CLI = str(ROOT / ".venv/bin/python"), str(ROOT / ".venv/bin/gpulab")
 CONFIG = "configs/local_resident.toml"  # the historical boundary: input already on the device
 SC_MIX, SC_CRIT = "configs/scenarios/historical_closed_15.toml", "configs/scenarios/historical_critical_only.toml"

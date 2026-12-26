@@ -1,0 +1,16 @@
+# P6 floor calibration on the RTX 3090 host: the critical MobileNet stream alone, Poisson at 150 requests per second, no background work. The
+# deadline is a placeholder; scripts/reports/p5_floor_report.py recomputes the floor for every deadline from the recorded latencies.
+name = "p6_floor_r150"
+duration_s = 25.0
+warmup_s = 5.0
+drain_timeout_s = 8.0
+repetitions = 3
+seed_base = 16150
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 150.0
+request_samples = 16
+deadline_ms = 30.0

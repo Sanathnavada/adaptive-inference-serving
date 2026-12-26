@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 from gpulab.bench.run import run_fake
-from gpulab.bench.trace import NS
 from gpulab.cli import main
 from gpulab.config import ControlConfig, ScenarioConfig, TrafficConfig, load_run_config, load_scenario
 from gpulab.errors import ConfigError

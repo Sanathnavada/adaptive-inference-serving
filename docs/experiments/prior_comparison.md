@@ -5,7 +5,7 @@ Is the runner genuinely better, or is the difference noise or measurement? Metho
 and `analyze_protect.py` were copied (originals untouched) and run beside `experiments/contexts/runner.py` in one GPU
 session, same models, same 30 s window, same critical arrival times (the runner drew them with the archived
 `random.Random(seed)` generator through `--legacy-seed`), seeds 15000 to 15002, run order shuffled per seed. Raw data and the
-copied code are in `~/archives/gpulab/prior_vs_runner_2026-12-24`; driver `scripts/run_prior_comparison.py`.
+copied code are in `~/archives/gpulab/prior_vs_runner_2026-12-24`; driver `scripts/campaigns/run_prior_comparison.py`.
 
 | Condition | Archived code, miss % (3 seeds) | Runner, miss % (3 seeds) |
 |---|---|---|

@@ -1,0 +1,17 @@
+# P6 E4 diagnosis of the generator-lag failures: the cap that failed most (cap 8) on calibration seeds 17000 and 17001, now recording garbage-collection pauses. Not a result; it only
+# attributes or rules out collection pauses as the cause of the lag.
+name = "p6_e4_diag_streams"
+config = "configs/dual_large.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p6_dual_r240_d50.toml"]
+repetitions = 2
+seed_base = 17000
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8
+cap_ladder = [4, 8, 16]

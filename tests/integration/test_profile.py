@@ -8,7 +8,7 @@ from pathlib import Path
 from gpulab.config import ProfileConfig, ProfileModeEntry, ProfileModelEntry
 from gpulab.errors import ProfileError
 from gpulab.profile.keys import DeviceFingerprint, Estimate, Missing
-from gpulab.profile.runner import build_profile_store, plan_profile_runs, run_profile_campaign
+from gpulab.profile.runner import build_profile_store, check_campaign, plan_profile_runs, run_profile_campaign
 from gpulab.profile.store import ProfileStore, write_store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -142,6 +142,29 @@ class CampaignTest(unittest.TestCase):
     def test_a_resumed_campaign_reuses_finished_runs(self):
         index = run_profile_campaign(self.pc, self.tmp / "out")
         self.assertEqual({e["status"] for e in index}, {"reused"})
+
+    def test_check_campaign_accepts_a_complete_campaign(self):
+        self.assertEqual(check_campaign(self.pc, self.tmp / "out"), [])
+
+    def test_check_campaign_flags_a_run_that_served_nothing_and_cells_missing_from_the_store(self):
+        copy = self.tmp / "tampered"
+        shutil.copytree(self.tmp / "out", copy)
+        victim = sorted((copy / "runs").glob("streams__solo__resnet50x8__r0"))[0]
+        summary = json.loads((victim / "summary.json").read_text())
+        summary["classes"]["all"].update(succeeded=0, rejected=summary["classes"]["all"]["offered"])
+        (victim / "summary.json").write_text(json.dumps(summary))
+        store = json.loads((copy / "profile.json").read_text())
+        store["records"] = [r for r in store["records"] if r["key"]["victim"] != "mobilenet_v3_large"]
+        (copy / "profile.json").write_text(json.dumps(store))
+        problems = check_campaign(self.pc, copy)
+        self.assertTrue(any("streams__solo__resnet50x8__r0" in x and "0 of" in x for x in problems), problems)
+        self.assertTrue(any("missing from the store" in x for x in problems), problems)
+
+    def test_check_campaign_flags_a_planned_run_that_never_ran(self):
+        copy = self.tmp / "partial"
+        shutil.copytree(self.tmp / "out", copy)
+        shutil.rmtree(copy / "runs" / "streams__solo__resnet50x8__r1")
+        self.assertTrue(any("planned but never ran" in x for x in check_campaign(self.pc, copy)))
 
 
 if __name__ == "__main__":

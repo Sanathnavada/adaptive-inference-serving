@@ -1,0 +1,33 @@
+# P6 scale profile for hosts with far more SMs and memory than the GTX 1650 (2x RTX 3090): same method as local.toml (design 6.2), larger batch sizes from
+# configs/models_large.toml so a batch can fill the card. Run once per card with CUDA_VISIBLE_DEVICES set; the large-host configs set the batch bounds.
+name = "profile_host_scale"
+repeats = 3
+window_s = 6.0
+warmup_s = 2.0
+cooldown_s = 2.0
+seed_base = 9500
+
+[[models]]
+model_id = "resnet50"
+sizes = [16, 64]
+
+[[models]]
+model_id = "mobilenet_v3_large"
+sizes = [32, 128]
+
+[[models]]
+model_id = "encoder6"
+sizes = [16, 64]
+
+[[modes]]
+name = "serial"
+config = "configs/host_serial.toml"
+pairs = false
+
+[[modes]]
+name = "streams"
+config = "configs/host_streams.toml"
+
+[[modes]]
+name = "contexts"
+config = "configs/host_contexts.toml"

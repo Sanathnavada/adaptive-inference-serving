@@ -1,6 +1,7 @@
 """Live run: real worker processes, real clock, an independent arrival producer, one scheduler thread.
 Used for real_cuda runs, and for cpu_fake runs with the fake backend to test the live path without a GPU."""
 
+import gc
 import json
 import queue
 import threading
@@ -37,6 +38,26 @@ def _versions() -> dict:
         except metadata.PackageNotFoundError:
             out[pkg] = None
     return out
+
+
+NO_FULL_COLLECTION = 1_000_000_000  # generation 2 threshold during a run: a full collection never triggers within one
+
+
+class _GcPauseMonitor:
+    """Longest garbage-collection pause and collections per generation in this process during a run. A pause stops the arrival producer and the
+    scheduler thread together, so it is one candidate cause of generator lag; recording it lets a lag failure be attributed or ruled out."""
+
+    def __init__(self) -> None:
+        self.max_pause_ns = 0
+        self.collections = [0, 0, 0]
+        self._started_ns = 0
+
+    def __call__(self, phase: str, info: dict) -> None:
+        if phase == "start":
+            self._started_ns = time.perf_counter_ns()
+        else:
+            self.max_pause_ns = max(self.max_pause_ns, time.perf_counter_ns() - self._started_ns)
+            self.collections[info["generation"]] += 1
 
 
 class _ClosedLoop:
@@ -173,6 +194,14 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
     sampler = http = None
     producer = closed = None
     unfinished: list[str] = []
+    gc_monitor = _GcPauseMonitor()
+    # A full (generation 2) collection scans every live object; with tens of thousands of ledger rows one took 90 to 216 ms and stalled the arrival producer and the
+    # scheduler together. What exists now is frozen out of the scan and full collections are deferred until the run ends; young collections still run.
+    gc_threshold = gc.get_threshold()
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(gc_threshold[0], gc_threshold[1], NO_FULL_COLLECTION)
+    gc.callbacks.append(gc_monitor)  # after the collection above, which happens before the window and is not a pause the run suffers
     try:
         if telemetry and backend == "torch":
             sampler = TelemetrySampler(out / "telemetry.jsonl", 1.0, svc.origin_ns)
@@ -230,6 +259,10 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
         reason = f"aborted by {type(exc).__name__}: {exc}" + (f"; cleanup failed: {cleanup_error}" if cleanup_error else "")
         manifest.finalize("partial", [out / n for n in raw_files if (out / n).exists()], reason)
         raise
+    finally:
+        gc.callbacks.remove(gc_monitor)
+        gc.set_threshold(*gc_threshold)
+        gc.unfreeze()
 
     lag_threshold_ns = max(2_000_000, round(0.05 * min([a.deadline_ms for a in trace if a.deadline_ms] or [1e9]) * 1e6))
     late = sum(1 for lag in producer.lags_ns if lag > lag_threshold_ns)
@@ -240,6 +273,8 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
         "generator_lag_p99_ms": (producer.lag_quantile_ns(0.99) or 0) / 1e6,
         "generator_late_fraction": late / len(producer.lags_ns) if producer.lags_ns else None,
         "generator_lag_threshold_ms": lag_threshold_ns / 1e6,
+        "gc_pause_max_ms": gc_monitor.max_pause_ns / 1e6, "gc_collections_by_generation": gc_monitor.collections,
+        "gc_full_collections_deferred": True,
         "scheduler_crashed": None if svc.crashed is None else repr(svc.crashed),
         "worker_failures": svc.sched.stats.worker_failures, "ignored_completions": svc.sched.stats.ignored_completions,
         "ipc_full": svc.sched.stats.ipc_full, "dispatched_batches": svc.sched.stats.dispatched_batches,
@@ -272,6 +307,10 @@ def run_live(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
     run = derive_run(load_events(out / "events.jsonl"))
     problems += run.problems
     summary = summarize(run, window, cfg.execution_kind)
+    served = summary["classes"].get("all", {})
+    if served.get("offered", 0) > 0 and served.get("succeeded", 0) == 0 and not interrupted_by:
+        problems.append(f"no request succeeded ({served['rejected']} rejected, {served['failed']} failed of {served['offered']} "
+                        f"offered): not a measurement")
     drift = service_drift(run, window)
     quality["service_drift"] = drift
     if drift["exceeded"] and not interrupted_by:

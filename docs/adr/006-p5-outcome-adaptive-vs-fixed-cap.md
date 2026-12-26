@@ -32,7 +32,7 @@ at low caps bought no extra safety because the whole-run miss ratio was nearly t
 - **Must fix now:** none. Rule 1 was applied as written even though it disagrees with the held-out ordering.
 - **Add to the plan:** (P7) re-run the steady and phased comparison on the rented host in both execution modes with three
   calibration seeds, a phased scenario whose busy phase makes the top cap fail, and the contexts-mode controller check;
-  a critical-only floor for the steady scenario so a bad seed can be told from a disturbed run.
+  a re-run of the steady seed 15103 block for cap 2 and adaptive, whose 8.7% misses a critical-only floor (1.1%) does not explain.
 - **Known limits:** one device and one traffic family; five held-out blocks, no significance tests; the floor input to
   the controller is set by hand from P5.0; the steady seed 15103 anomaly is unexplained; research on controller versus
   static baselines found only search summaries and no benchmark of a tuned static cap.

@@ -1,0 +1,21 @@
+# P6 host, one RTX 3090 (set CUDA_VISIBLE_DEVICES to the card): streams mode with the large-batch registry. Critical batches up to 16 samples, background up to 32.
+schema_version = 1
+execution_kind = "real_cuda"
+mode = "streams"
+fixture_mode = "resident"
+model_registry = "configs/models_large.toml"
+worker_slots = 2
+max_outstanding = 1024
+max_request_bytes = 134217728  # 128 MiB: a 128-sample MobileNet request is 77 MB, above the 16 MiB default
+
+[[devices]]
+visible_index = 0
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]
+
+[batching.critical]
+max_samples = 16
+wait_ms = 2.0
+
+[batching.background]
+max_samples = 32
+wait_ms = 5.0

@@ -58,7 +58,7 @@ Method as planned above: seeds 13000 to 13004, identical arrivals per seed acros
 `rlock` timing claim, the v1 and v2 rules both on the v2 profile store so only queue-awareness differs. Two runs were
 added after the first held-out numbers were seen and are not pre-registered: a static gate with background batch 2
 (matched background work) and the critical stream alone (the floor, `configs/scenarios/p4_units2_critical_only.toml`,
-the same seeded critical arrivals). Raw runs are in `~/archives/gpulab/p4v2_eval_2026-12-25`; `scripts/p4v2_report.py`
+the same seeded critical arrivals). Raw runs are in `~/archives/gpulab/p4v2_eval_2026-12-25`; `scripts/reports/p4v2_report.py`
 recomputes the table.
 
 Critical miss percent, median with min to max over seeds, and background samples per second:

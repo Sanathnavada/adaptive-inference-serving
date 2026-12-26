@@ -1,0 +1,22 @@
+# P6 E4 on two RTX 3090: critical MobileNetV3, Poisson 240 per second in total, 50 ms deadline, ResNet-50 background closed loop. See docs/experiments/p6_e4_design.md.
+name = "p6_dual_r240_d50"
+duration_s = 25.0
+warmup_s = 5.0
+drain_timeout_s = 8.0
+repetitions = 2
+seed_base = 17000
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 240.0
+request_samples = 16
+deadline_ms = 50.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 8
+request_samples = 2

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from gpulab.config import ConfigError, ServerConfig, build, load_run_config
+from gpulab.config import ConfigError, ServerConfig, load_run_config
 from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
 from gpulab.runtime.models import ModelRegistry
 from gpulab.serving.api import create_app

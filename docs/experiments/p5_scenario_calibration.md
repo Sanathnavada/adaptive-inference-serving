@@ -6,7 +6,7 @@ critical stream (16-sample requests, solo service about 19 ms, so about 51 reque
 Poisson at four rates and gamma-gap bursty traffic (coefficient of variation 2) at two, 3 seeds each (14000 to 14002),
 25 s window after 5 s warmup, streams mode, plus two rates in contexts mode (`configs/suites/p5_floor_*.toml`). The
 deadline does not change what the gate does with a single class, so the floor at every deadline comes from the recorded
-latencies (offered time to result time): `scripts/p5_floor_report.py`. Raw runs: `~/archives/gpulab/p5_floor_2026-12-26`.
+latencies (offered time to result time): `scripts/reports/p5_floor_report.py`. Raw runs: `~/archives/gpulab/p5_floor_2026-12-26`.
 
 Floor, miss percent at a deadline (pooled over seeds):
 
@@ -51,5 +51,5 @@ approximate. On another device the sweep is rerun, not reused:
 
 ```bash
 .venv/bin/gpulab matrix --suite configs/suites/p5_floor_streams.toml --out <out>/p5_floor_streams
-.venv/bin/python scripts/p5_floor_report.py <out>
+.venv/bin/python scripts/reports/p5_floor_report.py <out>
 ```

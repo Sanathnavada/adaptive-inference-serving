@@ -1,0 +1,157 @@
+{
+  "src": "cuda:0",
+  "dst": "cuda:1",
+  "peer_access": false,
+  "topology": "\t\u001b[4mGPU0\tGPU1\tCPU Affinity\tNUMA Affinity\tGPU NUMA ID\u001b[0m\nGPU0\t X \tPHB\t0-29\t0\t\tN/A\nGPU1\tPHB\t X \t0-29\t0\t\tN/A\n\nLegend:\n\n  X    = Self\n  SYS  = Connection traversing PCIe as well as the SMP interconnect between NUMA nodes (e.g., QPI/UPI)\n  NODE = Connection traversing PCIe as well as the interconnect between PCIe Host Bridges within a NUMA node\n  PHB  = Connection traversing PCIe as well as a PCIe Host Bridge (typically the CPU)\n  PXB  = Connection traversing multiple PCIe bridges (without traversing the PCIe Host Bridge)\n  PIX  = Connection traversing at most a single PCIe bridge\n  NV#  = Connection traversing a bonded set of # NVLinks\n",
+  "torch": "2.14.1+cu126",
+  "rows": [
+    {
+      "batch": 8,
+      "boundary_shape": [
+        8,
+        512,
+        28,
+        28
+      ],
+      "boundary_mib": 12.25,
+      "full": {
+        "p50_ms": 6.517125,
+        "min_ms": 6.12463,
+        "max_ms": 6.554891,
+        "reps": 50
+      },
+      "front": {
+        "p50_ms": 3.412205,
+        "min_ms": 3.400927,
+        "max_ms": 3.435895,
+        "reps": 50
+      },
+      "copy": {
+        "p50_ms": 2.2397205,
+        "min_ms": 2.198823,
+        "max_ms": 2.290045,
+        "reps": 50
+      },
+      "back": {
+        "p50_ms": 2.7526115,
+        "min_ms": 2.743378,
+        "max_ms": 2.769879,
+        "reps": 50
+      },
+      "split_latency_ms": 8.404537,
+      "split_over_full": 1.2896080710435966,
+      "copy_over_full": 0.3436669543702169
+    },
+    {
+      "batch": 16,
+      "boundary_shape": [
+        16,
+        512,
+        28,
+        28
+      ],
+      "boundary_mib": 24.5,
+      "full": {
+        "p50_ms": 11.6060885,
+        "min_ms": 11.594666,
+        "max_ms": 11.625244,
+        "reps": 50
+      },
+      "front": {
+        "p50_ms": 6.543118,
+        "min_ms": 6.510847,
+        "max_ms": 6.594525,
+        "reps": 50
+      },
+      "copy": {
+        "p50_ms": 4.449528,
+        "min_ms": 4.380173,
+        "max_ms": 4.507934,
+        "reps": 50
+      },
+      "back": {
+        "p50_ms": 4.928762,
+        "min_ms": 4.909791,
+        "max_ms": 4.943165,
+        "reps": 50
+      },
+      "split_latency_ms": 15.921408,
+      "split_over_full": 1.3718151468515856,
+      "copy_over_full": 0.38337877571758994
+    },
+    {
+      "batch": 32,
+      "boundary_shape": [
+        32,
+        512,
+        28,
+        28
+      ],
+      "boundary_mib": 49.0,
+      "full": {
+        "p50_ms": 21.716925,
+        "min_ms": 21.692843,
+        "max_ms": 21.866761,
+        "reps": 50
+      },
+      "front": {
+        "p50_ms": 12.4701275,
+        "min_ms": 12.429811,
+        "max_ms": 12.486287,
+        "reps": 50
+      },
+      "copy": {
+        "p50_ms": 8.873414499999999,
+        "min_ms": 8.727335,
+        "max_ms": 8.982736,
+        "reps": 50
+      },
+      "back": {
+        "p50_ms": 8.9790195,
+        "min_ms": 8.966284,
+        "max_ms": 9.023743,
+        "reps": 50
+      },
+      "split_latency_ms": 30.3225615,
+      "split_over_full": 1.3962640429066269,
+      "copy_over_full": 0.4085944257762091
+    },
+    {
+      "batch": 64,
+      "boundary_shape": [
+        64,
+        512,
+        28,
+        28
+      ],
+      "boundary_mib": 98.0,
+      "full": {
+        "p50_ms": 41.106252,
+        "min_ms": 40.952547,
+        "max_ms": 41.32614,
+        "reps": 50
+      },
+      "front": {
+        "p50_ms": 24.0495165,
+        "min_ms": 24.025621,
+        "max_ms": 24.114501,
+        "reps": 50
+      },
+      "copy": {
+        "p50_ms": 17.7301195,
+        "min_ms": 17.567705,
+        "max_ms": 17.91057,
+        "reps": 50
+      },
+      "back": {
+        "p50_ms": 16.505944,
+        "min_ms": 16.496255,
+        "max_ms": 16.678199,
+        "reps": 50
+      },
+      "split_latency_ms": 58.285579999999996,
+      "split_over_full": 1.4179249424150857,
+      "copy_over_full": 0.4313241572109275
+    }
+  ]
+}

@@ -95,6 +95,47 @@ def run_profile_campaign(pc: ProfileConfig, out_dir: str | Path, fake_spec=None)
     return index
 
 
+def check_campaign(pc: ProfileConfig, out_dir: str | Path, store_name: str = "profile.json") -> list[str]:
+    """Problems that make a finished campaign unusable even though every run says "complete": a planned run that is
+    missing or not complete, a profile run that did not serve every offered request (a profile run offers only valid
+    work, so any rejection, failure or expiry is a setup error), and planned (victim, partner) cells absent from the
+    store. An empty list means the store covers the plan."""
+    out = Path(out_dir)
+    planned, _ = plan_profile_runs(pc)
+    problems: list[str] = []
+    expected: set[tuple] = set()
+    for run in planned:
+        run_dir = out / "runs" / run.name
+        if not (run_dir / "manifest.json").exists():
+            problems.append(f"{run.name}: planned but never ran")
+            continue
+        status = json.loads((run_dir / "manifest.json").read_text())["status"]
+        if status != "complete":
+            problems.append(f"{run.name}: status {status}")
+            continue
+        served = json.loads((run_dir / "summary.json").read_text())["classes"].get("all", {})
+        offered, succeeded = served.get("offered", 0), served.get("succeeded", 0)
+        refused = {k: served.get(k, 0) for k in ("rejected", "failed", "expired") if served.get(k, 0)}
+        if offered == 0 or succeeded == 0 or refused:
+            problems.append(f"{run.name}: {succeeded} of {offered} offered requests served" +
+                            (f", {refused}" if refused else ""))
+        if len(run.streams) == 1:
+            expected.add((run.mode, run.streams[0][0], run.streams[0][1], None, None))
+        else:
+            (a, sa), (b, sb) = run.streams
+            expected |= {(run.mode, a, sa, b, sb), (run.mode, b, sb, a, sa)}
+    store_path = out / store_name
+    if not store_path.exists():
+        problems.append(f"{store_path}: store was not built")
+        return problems
+    present = {(r["key"]["mode"], r["key"]["victim"], r["key"]["victim_samples"], r["key"]["partner"],
+                r["key"]["partner_samples"]) for r in json.loads(store_path.read_text())["records"]}
+    missing = sorted(expected - present, key=str)
+    if missing:
+        problems.append(f"{len(missing)} planned profile cells are missing from the store, first: {missing[0]}")
+    return problems
+
+
 def build_profile_store(out_dir: str | Path, store_name: str = "profile.json") -> Path:
     """Aggregate every complete run under `<out>/runs` into one store. Runs are grouped by the mode, input placement
     and stream priority their manifests record, so the store is derived from raw files alone."""

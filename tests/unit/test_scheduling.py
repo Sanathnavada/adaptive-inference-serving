@@ -4,7 +4,7 @@ from pathlib import Path
 
 from gpulab.config import BatchClassConfig, BatchingConfig, ControlConfig, load_run_config
 from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.batching import BatchLimits, Proposal, Wait, plan_batch
+from gpulab.serving.batching import BatchLimits, Wait, plan_batch
 from gpulab.serving.ledger import Ledger
 from gpulab.serving.policies import PolicyConfig, SoloCosts, make_policy
 from gpulab.serving.queueing import Queued, QueueSet

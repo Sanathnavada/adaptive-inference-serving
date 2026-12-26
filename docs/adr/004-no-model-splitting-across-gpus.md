@@ -35,6 +35,14 @@ No NCCL dependency and no multi-device model instance in the worker. The selecti
 the main two-GPU contribution. Splitting becomes relevant if the model set grows past one GPU's memory, if large
 language models enter scope, or if the host has a fast interconnect (NVLink) and larger models.
 
+## Measured on the rented host (P6.4 check, 2026-12-26)
+
+Two RTX 3090 in one VM on a shared PCIe bridge, no peer access (`can_device_access_peer` false, so copies pass through host memory at about 5.4 GiB/s). ResNet-50 cut after
+layer2, boundary activation 12 to 98 MiB for batch 8 to 64: the split forward (front, copy, back) took 1.29 to 1.42 times the single-card forward, and even a perfectly
+pipelined split (one batch per slowest stage) gives 3.4 to 24 ms per batch against 3.3 to 20.6 ms for two independent replicas. Splitting does not pay for models this small on this
+host, which confirms the decision. It could pay where peer access over NVLink exists or a model does not fit one card, neither of which this project serves. Raw timings:
+`docs/experiments/p6_split_check.json`, script `experiments/p6/split_check.py`.
+
 ## Sources
 
 - AlpaServe, OSDI 2023: https://arxiv.org/abs/2302.11665

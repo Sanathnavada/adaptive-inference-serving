@@ -1,0 +1,25 @@
+# P6 host, both RTX 3090, every model resident on both, streams mode, large-batch registry. Set expected_uuid per device on the host copy.
+schema_version = 1
+execution_kind = "real_cuda"
+mode = "streams"
+fixture_mode = "resident"
+model_registry = "configs/models_large.toml"
+worker_slots = 2
+max_outstanding = 1024
+max_request_bytes = 134217728  # 128 MiB: a 128-sample MobileNet request is 77 MB, above the 16 MiB default
+
+[[devices]]
+visible_index = 0
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]
+
+[[devices]]
+visible_index = 1
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]
+
+[batching.critical]
+max_samples = 16
+wait_ms = 2.0
+
+[batching.background]
+max_samples = 32
+wait_ms = 5.0

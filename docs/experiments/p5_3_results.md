@@ -10,8 +10,8 @@ gate, `adaptive` with `target_miss_ratio` 0.02, and (phased only) `adaptive-slow
 restore). A critical-only run on the phased scenario gives the floor. All claims were timing claims, one run on the GPU at a
 time; I ran only light, low-priority reads of finished runs while a burst was running. Raw runs and reports:
 `~/archives/gpulab/p5_3_eval_2026-12-26`. One run (steady, cap 2, seed 15102) was rejected by the drift gate and re-run
-automatically; the rejected attempt is kept. Reproduce with `scripts/p5_3_report.py DIR --floor scenario=percent --verdict`
-and `scripts/p5_3_probe_report.py RUN`.
+automatically; the rejected attempt is kept. Reproduce with `scripts/reports/p5_3_report.py DIR --floor scenario=percent --verdict`
+and `scripts/reports/p5_3_probe_report.py RUN`.
 
 ## Result
 
@@ -50,9 +50,11 @@ half was wrong by a wide margin. Slow restore had equal misses and less backgrou
   cap does not change misses, every protect step is pure background loss. (Observed from `p5_3_probe_report.py`.)
 - **The worst blocks are the traffic, not the cap.** Seed 15103 is bad for every policy, including the critical-only floor
   (1.8% against 0.1% median), so that arrival schedule is intrinsically bursty. At cap 2 inside adaptive runs on that seed
-  9% missed. In the steady scenario the same seed was bad for cap 2 and adaptive (about 8.7%) and fine for cap 4 and cap 8;
-  I have no floor run for that scenario, so I cannot say whether it is the schedule there too. Its drift gate did not flag it.
-  Medians keep one block from deciding, and the min to max column shows it.
+  9% missed. In the steady scenario the same seed was bad for cap 2 and adaptive (about 8.7%) and fine for cap 4 and
+  cap 8. A critical-only run on the steady scenario (`p5_3_eval_floor_steady`, same seeds) shows that seed is only mildly
+  harder there (1.1% against 0.4% median), so the schedule does not explain 8.7%; no other session held a claim, and the
+  drift gate did not flag it. It stays unexplained, and I did not re-run it (the verdicts do not depend on that block,
+  since medians are used). Medians keep one block from deciding, and the min to max column shows it.
 - **Restore probing did not cost the way I expected.** Requests within 5 s after a restore missed 0 to 3% in the steady
   and phased runs, no worse than elsewhere. The cost I measured on the tight 50 ms scenario in P5.2 (24% in the probe
   window) does not appear at a 150 ms deadline. The loss here is the conservative time at low caps, not the probing.
@@ -79,4 +81,4 @@ built does not beat it. That is a valid result and is not tuned away. It does no
 - Controller settings (ladder 2, 4, 8, target 0.02, floor from P5.0) were not tuned after calibration; no controller
   variant was explored beyond the one pre-registered ablation, so a better-tuned controller is untested.
 - Contexts mode was not run; no claim about it.
-- The steady-scenario seed 15103 anomaly is unexplained.
+- The steady-scenario seed 15103 anomaly (cap 2 and adaptive about 8.7% missed, critical-only floor 1.1%) is unexplained.

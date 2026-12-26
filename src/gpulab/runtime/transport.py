@@ -56,6 +56,3 @@ class BoundedOutbox:
 
     def get(self, timeout: float) -> Any:
         return self._q.get(timeout=timeout)
-
-    def depth(self) -> int:
-        return self._q.qsize()  # advisory only

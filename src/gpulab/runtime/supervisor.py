@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field
 
 from gpulab.errors import WorkerStartError
-from gpulab.runtime.transport import (COMPLETE, ERROR, EVENTS, EXECUTE, HEARTBEAT, READY, STOP, STOPPED, BoundedOutbox,
+from gpulab.runtime.transport import (ERROR, EVENTS, HEARTBEAT, READY, STOP, STOPPED, BoundedOutbox,
                                       envelope, validate_envelope)
 from gpulab.runtime.worker import WorkerProcessSpec, worker_main
 

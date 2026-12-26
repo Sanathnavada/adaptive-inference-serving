@@ -1,0 +1,16 @@
+# P6 E4 floor on two RTX 3090 (contexts): the critical stream alone on both cards, calibration seeds 17100 to 17102. One policy; with a single class the gate does nothing.
+name = "p6_e4_floor_contexts"
+config = "configs/dual_large_contexts.toml"
+expect_mode = "contexts"
+scenarios = ["configs/scenarios/p6_dual_r240_d50_floor.toml"]
+repetitions = 3
+seed_base = 17100
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8
+cap_ladder = [4, 8, 16]

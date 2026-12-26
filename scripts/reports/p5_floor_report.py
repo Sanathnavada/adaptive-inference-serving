@@ -2,13 +2,12 @@
 (computed from recorded latencies, offered time to result time) and the smallest deadline whose floor is within a limit.
 Re-run it on any device to choose scenario deadlines there.
 
-    .venv/bin/python scripts/p5_floor_report.py ~/archives/gpulab/p5_floor_2026-12-26 [--limit-percent 1.0]
+    .venv/bin/python scripts/reports/p5_floor_report.py ~/archives/gpulab/p5_floor_2026-12-26 [--limit-percent 1.0]
 """
 
 import argparse
 import glob
 import json
-import statistics
 from collections import defaultdict
 from pathlib import Path
 

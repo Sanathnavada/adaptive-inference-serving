@@ -1,7 +1,7 @@
 """Historical protect shape through the serving runtime in every supported execution mode (P3.7 acceptance).
 
 Same trace per seed, condition order shuffled per seed block, one GPU job at a time, results in a new directory.
-Usage: python scripts/run_mode_comparison.py --out ~/archives/gpulab/mode_comparison [--seeds 15000 15001 15002]"""
+Usage: python scripts/campaigns/run_mode_comparison.py --out ~/archives/gpulab/mode_comparison [--seeds 15000 15001 15002]"""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CLI = str(ROOT / ".venv/bin/gpulab")
 SC_MIX, SC_CRIT = "configs/scenarios/historical_closed_15.toml", "configs/scenarios/historical_critical_only.toml"
 STREAMS, PRIORITY, CONTEXTS = "configs/local_resident.toml", "configs/local_resident_priority.toml", "configs/local_contexts.toml"

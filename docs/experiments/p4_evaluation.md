@@ -6,7 +6,7 @@ critical, Poisson 15 per second, 16 samples, 50 ms; ResNet-50 background as clos
 25 s window after 5 s warmup), resident input, 5 seeds (11000 to 11004), identical arrivals per seed across policies, one
 run at a time on a machine with no other timed work (`configs/suites/p4_eval_*.toml`). Seeds are disjoint from the
 profile (9000 and up) and from pace calibration. Profile: `docs/experiments/p4_profiles.md`. Raw runs and the
-index are in `~/archives/gpulab/p4_eval_2026-12-25`; `scripts/p4_report.py` recomputes every table below. All 40 runs are
+index are in `~/archives/gpulab/p4_eval_2026-12-25`; `scripts/reports/p4_report.py` recomputes every table below. All 40 runs are
 complete; one `uncontrolled` run was first rejected by the generator-lag gate (1.8% late against 1%) and re-run on the same
 arrivals, the rejected directory is kept as `.attempt-*`.
 

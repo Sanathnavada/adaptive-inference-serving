@@ -1,7 +1,7 @@
 """Summarize the P4 held-out evaluation from raw run directories: per policy medians with min to max over seeds, and a
 split of critical misses by whether the critical batch ran beside a background batch and how long it queued.
 
-    .venv/bin/python scripts/p4_report.py ~/archives/gpulab/p4_eval_2026-12-25
+    .venv/bin/python scripts/reports/p4_report.py ~/archives/gpulab/p4_eval_2026-12-25
 """
 
 import glob

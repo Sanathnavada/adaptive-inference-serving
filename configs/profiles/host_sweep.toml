@@ -1,0 +1,25 @@
+# P6 saturation sweep: each model alone at every supported batch size on one card, to find where throughput stops growing (the card is full). No published
+# saturation point exists for these exact models on an RTX 3090 (searched 2026-12-26), so it is measured. Solo only, streams config; run once per card.
+name = "profile_host_sweep"
+repeats = 2
+window_s = 6.0
+warmup_s = 2.0
+cooldown_s = 2.0
+seed_base = 9700
+
+[[models]]
+model_id = "resnet50"
+sizes = [1, 4, 8, 16, 32, 64]
+
+[[models]]
+model_id = "mobilenet_v3_large"
+sizes = [1, 8, 16, 32, 64, 128]
+
+[[models]]
+model_id = "encoder6"
+sizes = [1, 4, 8, 16, 32, 64]
+
+[[modes]]
+name = "streams"
+config = "configs/host_streams.toml"
+pairs = false

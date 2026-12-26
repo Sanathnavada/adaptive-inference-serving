@@ -5,10 +5,9 @@ The driver owns time and transport. It passes `now` (run-relative ns) into every
 which must either take a batch for the named device slot or return False without any effect."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 from gpulab.config import RunConfig
-from gpulab.errors import LedgerError
 from gpulab.runtime.models import ModelRegistry
 from gpulab.serving.batching import BatchLimits, Proposal, Wait, plan_batch
 from gpulab.serving.ledger import Ledger, LedgerEntry

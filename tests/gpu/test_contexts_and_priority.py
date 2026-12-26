@@ -8,7 +8,7 @@ from gpu_support import HAVE_CUDA, ROOT, decode, make_batch, requires_cuda
 if HAVE_CUDA:
     import torch
 
-    from gpulab.config import StreamPriorityConfig, load_run_config
+    from gpulab.config import load_run_config
     from gpulab.runtime.models import ModelRegistry
     from gpulab.runtime.torch_backend import TorchBackend
     from gpulab.serving.policies import PolicyConfig

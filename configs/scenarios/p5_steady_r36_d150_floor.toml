@@ -1,0 +1,15 @@
+# P5.3 floor for p5_steady_r36_d150: the same critical stream with no background work, so a bad seed can be told from a disturbed run.
+name = "p5_steady_r36_d150_floor"
+duration_s = 25.0
+warmup_s = 5.0
+drain_timeout_s = 8.0
+repetitions = 5
+seed_base = 15100
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 36.0
+request_samples = 16
+deadline_ms = 150.0

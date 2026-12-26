@@ -1,0 +1,24 @@
+# P6 cross-card check: a small sample of the baseline cells re-run on one card while the other card is idle, same seeds and settings as local.toml. If the numbers
+# match the baseline taken with both cards loaded at once, running the two cards in parallel did not disturb the timings.
+name = "profile_host_crosscheck"
+repeats = 3
+window_s = 8.0
+warmup_s = 2.0
+cooldown_s = 2.0
+seed_base = 9000
+
+[[models]]
+model_id = "resnet50"
+sizes = [8]
+
+[[models]]
+model_id = "mobilenet_v3_large"
+sizes = [16]
+
+[[models]]
+model_id = "encoder6"
+sizes = [8]
+
+[[modes]]
+name = "streams"
+config = "configs/local_resident.toml"

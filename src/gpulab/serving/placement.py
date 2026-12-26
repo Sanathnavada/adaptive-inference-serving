@@ -12,7 +12,6 @@ choice, logged)."""
 
 import itertools
 from dataclasses import dataclass, field
-from typing import Mapping
 
 from gpulab.errors import PlacementError
 from gpulab.profile.keys import Estimate
@@ -171,7 +170,3 @@ class PlacementPlanner:
     def full_replication(self) -> Candidate:
         everywhere = tuple((m, tuple(self.devices)) for m in self.models)
         return self.evaluate(everywhere)
-
-
-def placement_map(placement: Placement) -> Mapping[str, tuple[int, ...]]:
-    return dict(placement)

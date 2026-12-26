@@ -1,7 +1,7 @@
 """Archived experiment code against the contexts runner, same arrival times, same 30 s window, same GPU session.
 
 The archived scripts are copied once into the output directory and run from the copy, so the originals stay untouched.
-Usage: python scripts/run_prior_comparison.py --prior ~/archives/gpu-interference --out ~/archives/gpulab/prior_vs_runner"""
+Usage: python scripts/campaigns/run_prior_comparison.py --prior ~/archives/gpu-interference --out ~/archives/gpulab/prior_vs_runner"""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PY = str(ROOT / ".venv/bin/python")
 
 

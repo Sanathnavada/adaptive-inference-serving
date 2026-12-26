@@ -1,0 +1,33 @@
+# P6 E4 calibration of the fixed background cap on two RTX 3090 (contexts): caps 4, 8 and 16 under the strict gate, calibration seeds 17000 and 17001. The rule that picks the
+# baseline cap is in docs/experiments/p6_e4_design.md, written before these runs.
+name = "p6_e4_cal_contexts"
+config = "configs/dual_large_contexts.toml"
+expect_mode = "contexts"
+scenarios = ["configs/scenarios/p6_dual_r240_d50.toml"]
+repetitions = 2
+seed_base = 17000
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4
+cap_ladder = [4, 8, 16]
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8
+cap_ladder = [4, 8, 16]
+
+[[policies]]
+name = "controlled_gate"
+label = "cap16"
+
+[policies.control]
+cap = 16
+cap_ladder = [4, 8, 16]
