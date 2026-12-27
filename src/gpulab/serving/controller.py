@@ -10,6 +10,8 @@ change, and the gate that applies that state. Pure logic: no clock, no threads, 
 * `ControlledGate` is the strict gate (background never starts while critical work is queued or running on a device,
   a batch in flight is never interrupted) whose background batch cap and background credits come from the state. With a
   fixed state it behaves like `static_gate`.
+* `ScheduledGate` is the feedforward alternative: a table from the measured critical arrival rate to a background cap,
+  calibrated offline, so the cap follows the load without waiting for misses.
 * `AdaptiveController` is the control loop: every tick it reads the window, decides whether the critical deadline risk
   is high, low or unknown, and moves the state one rung. `AdaptiveGate` is the `controlled_gate` that runs the loop."""
 
@@ -441,3 +443,59 @@ class AdaptiveGate(ControlledGate):
         if tick.changed:
             self.apply(tick.state)
         return [("control", tick.as_event())]
+
+
+def cap_for_rate(bounds: tuple[float, ...], caps: tuple[int, ...], rate_per_s: float) -> int:
+    """The cap for a measured critical arrival rate: caps[i] below bounds[i], the last cap at or above the last bound."""
+    for bound, cap in zip(bounds, caps):
+        if rate_per_s < bound:
+            return cap
+    return caps[-1]
+
+
+class ScheduledGate(ControlledGate):
+    """`controlled_gate` whose background cap follows the measured critical arrival rate through a calibrated table
+    (`rate_bounds_per_s`, `rate_caps`). The cap is lowered at once when the rate calls for it and raised only after
+    `exit_low_ticks` consecutive ticks that call for a higher one, so a rate hovering at a bound does not flap. Nothing
+    changes while the rate is unknown (too few offers in the window). Every tick that changes the cap is journaled as a
+    `control` event with decision `scheduled`."""
+    name = "scheduled_gate"
+
+    def __init__(self, cfg: ControlConfig, costs: SoloCosts | None = None, max_tracked: int = 200_000) -> None:
+        super().__init__(cfg, costs, max_tracked)
+        self._tick_ns = round(cfg.tick_ms * 1e6)
+        self._next_tick_ns: int | None = None
+        self._wants_higher = 0
+        self.apply(self.state.change(self.limits, 0, background_max_batch=cfg.rate_caps[-1]))  # start at the busiest rate's cap
+
+    def on_offered(self, req: OfferedRequest, now_ns: int) -> None:
+        super().on_offered(req, now_ns)
+        if self._next_tick_ns is None:
+            self._next_tick_ns = now_ns + self._tick_ns
+
+    def next_tick_ns(self) -> int | None:
+        return self._next_tick_ns
+
+    def on_tick(self, now_ns: int) -> list[tuple[str, dict]]:
+        if self._next_tick_ns is None or now_ns < self._next_tick_ns:
+            return []
+        self._next_tick_ns = now_ns + self._tick_ns
+        rate = self.tracker.stats(now_ns).arrival_rate_per_s
+        if rate is None:
+            return []
+        current = self.state.background_max_batch
+        target = cap_for_rate(self.cfg.rate_bounds_per_s, self.cfg.rate_caps, rate)
+        if target > current:
+            self._wants_higher += 1
+            if self._wants_higher < self.cfg.exit_low_ticks:
+                return []
+        elif target == current:
+            self._wants_higher = 0
+            return []
+        self._wants_higher = 0
+        mode = Mode.PROTECT if target < max(self.cfg.rate_caps) else Mode.BALANCED
+        self.apply(self.state.change(self.limits, now_ns, mode=mode, background_max_batch=target))
+        return [("control", {"decision": "scheduled", "changed": True, "reason": f"critical arrival rate {rate:.1f}/s",
+                             "arrival_rate_per_s": round(rate, 2), "cap_from": current, "cap_to": target,
+                             "state": {"mode": mode.value, "background_max_batch": target,
+                                       "background_credits": self.state.background_credits, "version": self.state.version}})]

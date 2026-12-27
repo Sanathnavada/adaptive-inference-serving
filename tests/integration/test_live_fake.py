@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from gpulab.bench.live import run_live
-from gpulab.config import DeviceConfig, TrafficConfig, load_run_config, load_scenario
+from gpulab.config import DeviceConfig, StagingConfig, TrafficConfig, load_run_config, load_scenario
 from gpulab.errors import ConfigError, GpuLabError
 from gpulab.observe.validate import validate_run
 from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
@@ -38,6 +38,25 @@ class LiveFakeTest(unittest.TestCase):
         self.assertEqual(a["succeeded"], a["offered"])
         self.assertEqual(s["quality"]["arrivals_delivered"], s["quality"]["arrivals_planned"])
         self.assertEqual(s["execution_kind"], "cpu_fake")
+
+    def test_staged_background_batches_are_held_while_critical_runs_and_the_run_validates(self):
+        cfg = dataclasses.replace(self.cfg, mode="streams", worker_slots=2,
+                                  staging=StagingConfig(enabled=True, stages=4, lookahead_stages=0, hold_max_ms=500.0))
+        sc = dataclasses.replace(self.sc, traffic=[
+            TrafficConfig("mobilenet_v3_large", "critical", "periodic", 25.0, 1, 200.0),
+            TrafficConfig("resnet50", "background", "poisson", 15.0, 4)])
+        s = run_live(cfg, sc, self.reg, 1, self.tmp / "staged", PolicyConfig("uncontrolled"))
+        self.assertEqual(validate_run(self.tmp / "staged"), [])
+        self.assertEqual(s["classes"]["all"]["succeeded"], s["classes"]["all"]["offered"])
+        events = [json.loads(line) for line in (self.tmp / "staged/events.jsonl").read_text().splitlines()]
+        holds = [e for e in events if e["kind"] == "hold"]
+        self.assertTrue(holds, "no hold message was journaled")
+        self.assertEqual({e["data"]["hold"] for e in holds}, {True, False})
+        done = [e["data"] for e in events if e["kind"] == "batch_done"]
+        staged = [d for d in done if d["stages"] > 1]
+        self.assertTrue(staged and all(d["stages"] == 4 for d in staged))
+        self.assertTrue(any(d["hold_ms"] > 0 for d in staged), "no staged batch was ever held")
+        self.assertEqual(sum(d["forced_releases"] for d in done), 0)
 
     def test_the_run_records_garbage_collection_pauses_and_leaves_no_callback_behind(self):
         import gc

@@ -1,0 +1,20 @@
+# Laptop streams config with staged background execution (ADR 007): background batches run as 4 stages and are held between
+# stages while critical work is running or about to start; lookahead 0 stage(s) stay queued on the GPU beyond the running one.
+schema_version = 1
+execution_kind = "real_cuda"
+mode = "streams"
+fixture_mode = "resident"
+model_registry = "configs/models.toml"
+worker_slots = 2
+max_outstanding = 512
+
+[staging]
+enabled = true
+stages = 4
+lookahead_stages = 0
+hold_max_ms = 200.0
+classes = ["background"]
+
+[[devices]]
+visible_index = 0
+models = ["mobilenet_v3_large", "resnet50", "encoder6"]

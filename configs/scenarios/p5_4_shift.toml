@@ -1,0 +1,44 @@
+# P5.4 shifting load: a lenient quiet phase, a tight busy phase (30 per second at an 80 ms deadline) and a lenient quiet phase again. Closed-loop ResNet background. Whether the best background cap really differs between the phases is decided by calibration (docs/experiments/p5_4_design.md, part 2).
+name = "p5_4_shift"
+duration_s = 36.0
+warmup_s = 4.0
+drain_timeout_s = 8.0
+repetitions = 3
+seed_base = 19300
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 150.0
+phase_start_s = 0.0
+phase_end_s = 12.0
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 30.0
+request_samples = 16
+deadline_ms = 80.0
+phase_start_s = 12.0
+phase_end_s = 24.0
+
+[[traffic]]
+model_id = "mobilenet_v3_large"
+traffic_class = "critical"
+distribution = "poisson"
+rate_per_s = 15.0
+request_samples = 16
+deadline_ms = 150.0
+phase_start_s = 24.0
+phase_end_s = 36.0
+
+[[traffic]]
+model_id = "resnet50"
+traffic_class = "background"
+closed_loop = true
+in_flight = 4
+request_samples = 2

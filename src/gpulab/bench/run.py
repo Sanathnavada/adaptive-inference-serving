@@ -46,6 +46,8 @@ def run_fake(cfg: RunConfig, scenario: ScenarioConfig, registry: ModelRegistry, 
         raise ConfigError("run_fake requires execution_kind = 'cpu_fake'")
     if any(t.closed_loop for t in scenario.traffic):
         raise ConfigError("run_fake does not simulate closed-loop streams; use the live runner")
+    if cfg.staging.enabled:
+        raise ConfigError("run_fake does not simulate staged execution; use the live runner on the fake backend")
     pol_cfg = PolicyConfig(policy) if isinstance(policy, str) else policy
     if pol_cfg.name == "interference":
         raise ConfigError("the interference policy needs measured profiles; run it with the live runner (--live)")

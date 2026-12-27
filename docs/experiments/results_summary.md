@@ -14,6 +14,7 @@ Critical miss percent is the share of deadline-bearing critical requests that fi
 | Does the profile predict service time? | GTX 1650 | Yes, p50 error 1 to 7%. | `p4_evaluation.md`, `p4_profiles.md` |
 | Does the interference rule beat a static gate? | GTX 1650 | No. First rule 24% misses (streams) against 11% for the gate with background batch 4. Queue-aware rule 7.7% against 4.3% for the gate with batch 2 at the same background rate; floor 3.6%. | `p4_evaluation_v2.md`, ADR 005 |
 | Does the adaptive controller beat the best fixed cap? | GTX 1650 | No. 9 to 21% less background work, no fewer misses (steady 150 ms: adaptive 1.3% against cap 4 0.7%). | `p5_3_results.md`, ADR 006 |
+| Does staged background execution with a hold, or a rate-scheduled cap, beat the best fixed cap? | GTX 1650 | Only on a shifting load where the best cap changes by phase: staged cap 4 gave about 10% more background at no more misses; the scheduled cap about 21% more at 0.8 points more misses; adaptive and unstaged cap 8 lost. On steady and phased loads staging was mixed or no better than a fixed cap 4. | `p5_4_results.md`, ADR 007 |
 | Which scenarios can separate policies at all? | GTX 1650 | Only light load with an 80 to 120 ms deadline; at 50 ms the floor itself misses 4 to 5%. | `p5_scenario_calibration.md` |
 | How much do models slow each other on a bigger card? | 2x RTX 3090 | Median pair slowdown 1.2 times in streams mode against 1.8 on the laptop; contexts 1.5 times. | `p6_host_profiles.md` |
 | Does a gate cap still win on two cards? | 2x RTX 3090 | Yes. ResNet-50 critical stream: cap 16 0.0% (0.0 to 4.4) with 4748 background samples per second; adaptive 0.0%, 4529; least work and round robin 1.5%, about 3270; ungated 5.7%, 3706. Floor on the same seeds: 0.0, 0.0, 0.3, 4.1, 0.0. | `p6_e4_e5_results.md` |
@@ -27,7 +28,7 @@ Critical miss percent is the share of deadline-bearing critical requests that fi
   priority all address the same cost after it has been paid; the gate avoids paying it.
 - **Why prediction did not help.** The profile was accurate. The misses came from queueing, not from a wrong service-time estimate.
 - **Where the other pieces should still win (hypotheses, untested).** Co-running on a card with spare compute for a critical stream whose batches are short against its deadline; a controller on traffic whose best cap changes by more
-  than one rung inside a run. The 3090 scenarios here never made the busy phase hard enough to test either, and most of them never missed a deadline at all.
+  than one rung inside a run (tested on the laptop in P5.4: a feedforward cap and the staged hold gained a little, the feedback controller did not). The 3090 scenarios here never made the busy phase hard enough to test either, and most of them never missed a deadline at all.
 - **Modes are device facts, not winners.** `serial`, `streams` and `contexts` swap places between the laptop and the 3090s, which is why they stay configurable and `gpulab select-mode` ranks them from a measured profile.
 
 ## Limits that apply to every row

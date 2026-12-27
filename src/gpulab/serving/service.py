@@ -18,7 +18,8 @@ from gpulab.observe.journal import Journal
 from gpulab.profile.store import ProfileStore, priority_label, read_device_fingerprint
 from gpulab.runtime.models import ModelRegistry
 from gpulab.runtime.supervisor import Supervisor, WorkerHandle
-from gpulab.runtime.transport import BURN, COMPLETE, ERROR, EXECUTE
+from gpulab.runtime.stages import StagingSpec
+from gpulab.runtime.transport import BURN, COMPLETE, ERROR, EXECUTE, HOLD
 from gpulab.runtime.worker import WorkerProcessSpec
 from gpulab.serving.gc_guard import GcGuard
 from gpulab.serving.ledger import Ledger, LedgerEntry
@@ -112,6 +113,8 @@ class InferenceService:
         sp = self.cfg.stream_priority
         priorities = {"critical": sp.critical, "background": sp.background}
         shares = {s.model_id: s.thread_percentage for s in self.cfg.mps_shares}
+        st = self.cfg.staging
+        staging = StagingSpec(st.stages, st.lookahead_stages, st.hold_max_ms, st.classes) if st.enabled else None
         try:
             # (device config, its workers, slot model binding): one worker per device, or one per model in contexts mode
             started: list[tuple[DeviceConfig, list[WorkerHandle], list[str]]] = []
@@ -126,7 +129,8 @@ class InferenceService:
                         reserve_min_bytes=self.cfg.memory_reserve_min_bytes, fake_spec=self._fake_spec,
                         expected_uuid=d.expected_uuid,
                         stream_priorities=priorities if self.cfg.mode == "streams" else {},
-                        mps_thread_percentage=shares.get(models[0]) if self.cfg.mode == "contexts" else None)
+                        mps_thread_percentage=shares.get(models[0]) if self.cfg.mode == "contexts" else None,
+                        staging=staging)
                     h = self.sup.start(wspec)
                     h.wakeup = self._kick.set
                     handles.append(h)
@@ -141,7 +145,8 @@ class InferenceService:
             self.journal.close()
             raise
         policy = make_policy(self.policy_cfg, self._solo)
-        self.sched = Scheduler(self.cfg, self.registry, self.ledger, policy, self._send, self._on_terminal, self._solo)
+        self.sched = Scheduler(self.cfg, self.registry, self.ledger, policy, self._send, self._on_terminal, self._solo,
+                               self._send_hold)
         for d, handles, slot_models in started:
             uuids = {h.device_uuid for h in handles}
             if len(uuids) != 1:  # visible_index must name one physical GPU for every worker of the device
@@ -154,7 +159,8 @@ class InferenceService:
                 "visible_index": d.visible_index, "models": d.models, "mode": self.cfg.mode, "workers": len(handles),
                 "weight_hashes": {k: v for h in handles for k, v in h.ready_info["residency"].items()},
                 "pinned_ok": all(h.ready_info["pinned_ok"] is not False for h in handles),
-                "stream_priorities": handles[0].ready_info.get("stream_priorities", {})}
+                "stream_priorities": handles[0].ready_info.get("stream_priorities", {}),
+                "stage_plans": {m: p for h in handles for m, p in h.ready_info.get("stage_plans", {}).items()}}
             slots = sum(len(h.spec.slot_ids) for h in handles)
             self.sched.add_device(uuid, handles[0].generation, d.models, slots, slot_models or None)
             for h in handles:
@@ -250,6 +256,11 @@ class InferenceService:
         self._kick.set()
 
     # ---- scheduler thread ----
+    def _send_hold(self, device_uuid: str, hold: bool) -> bool:
+        """Every worker of the device gets the state; a worker with no staged batch ignores it. Sending again is harmless."""
+        handles = {id(h): h for (uuid, _sid), h in self._route.items() if uuid == device_uuid}.values()
+        return all(h.try_send(HOLD, hold=hold) for h in handles)
+
     def _send(self, batch: Batch) -> bool:
         h = self._route.get((batch.slot.device_uuid, batch.slot.slot_id))
         if h is not None and h.state == "READY":

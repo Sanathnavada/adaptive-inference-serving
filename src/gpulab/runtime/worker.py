@@ -8,7 +8,8 @@ import time
 from dataclasses import dataclass, field
 
 from gpulab.runtime.models import ModelSpec
-from gpulab.runtime.transport import (ACK, BURN, COMPLETE, ERROR, EXECUTE, HEARTBEAT, LAUNCH, LOAD, PING, READY,
+from gpulab.runtime.stages import StagingSpec
+from gpulab.runtime.transport import (ACK, BURN, COMPLETE, ERROR, EXECUTE, HEARTBEAT, HOLD, LAUNCH, LOAD, PING, READY,
                                       STOP, STOPPED, UNLOAD, COMMANDS, envelope, validate_envelope)
 
 _NOW = time.monotonic_ns
@@ -34,6 +35,7 @@ class WorkerProcessSpec:
     expected_uuid: str | None = None
     stream_priorities: dict[str, int] = field(default_factory=dict)  # traffic class -> CUDA stream priority
     mps_thread_percentage: int | None = None  # SM share of this process under the CUDA MPS daemon (contexts mode)
+    staging: StagingSpec | None = None  # run batches of these classes as stages that the controller can hold between
 
 
 def apply_mps_share(spec: WorkerProcessSpec) -> None:
@@ -80,7 +82,7 @@ def worker_main(spec: WorkerProcessSpec, conn) -> None:
     try:
         apply_mps_share(spec)
         backend = _make_backend(spec)
-        backend.prepare(spec.visible_index, spec.slot_ids, gen, spec.stream_priorities)
+        backend.prepare(spec.visible_index, spec.slot_ids, gen, spec.stream_priorities, spec.staging)
         infos = {}
         for m in spec.models:
             infos[m.id] = backend.load(m)
@@ -106,6 +108,7 @@ def worker_main(spec: WorkerProcessSpec, conn) -> None:
             snap = backend.memory_snapshot()
         out.send(envelope(READY, gen, device_uuid=uuid, pinned_ok=getattr(backend, "pinned_ok", None),
                           stream_priorities=getattr(backend, "stream_priorities", {}),
+                          stage_plans=getattr(backend, "stage_plans", {}),
                           residency={k: v.weight_hash for k, v in infos.items()}, memory=snap))
         threading.Thread(target=heartbeat, daemon=True, name="heartbeat").start()
 
@@ -143,6 +146,10 @@ def worker_main(spec: WorkerProcessSpec, conn) -> None:
                         burn = getattr(backend, "burn", None)
                         done = burn(p["seconds"]) if burn else 0
                         out.send(envelope(ACK, gen, cid, burned_iterations=done))
+                elif kind == HOLD:  # fire and forget: the controller re-sends its state until it is delivered
+                    set_hold = getattr(backend, "set_hold", None)
+                    if set_hold is not None:
+                        set_hold(bool(p["hold"]))
                 elif kind == PING:
                     out.send(envelope(HEARTBEAT, gen, cid, active=len(active), loop_ns=_NOW(), t_ns=_NOW()))
                 elif kind in (LOAD, UNLOAD):
@@ -158,8 +165,11 @@ def worker_main(spec: WorkerProcessSpec, conn) -> None:
                         out.send(envelope(ERROR, gen, cid, code="lifecycle_failed", message=str(exc)))
                 elif kind == STOP:
                     stopping = True
+            advance = getattr(backend, "advance", None)
             for sid in list(active):
                 bid, handle = active[sid]
+                if advance is not None:
+                    advance(handle)  # a staged batch launches its next stage here unless it is held
                 comp = backend.poll(handle)
                 if comp is not None:
                     del active[sid]

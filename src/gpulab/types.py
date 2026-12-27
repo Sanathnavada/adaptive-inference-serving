@@ -110,3 +110,6 @@ class Completion:
     cuda_forward_ms: float | None = None
     cuda_h2d_ms: float | None = None
     cuda_d2h_ms: float | None = None
+    stages: int = 1  # stages the forward pass ran as; 1 is an ordinary batch
+    hold_ms: float = 0.0  # time the batch waited between stages because the controller held it
+    forced_releases: int = 0  # times the hold limit expired and the batch resumed while the hold was still on

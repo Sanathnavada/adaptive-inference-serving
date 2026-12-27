@@ -2,7 +2,7 @@ import dataclasses
 import unittest
 from pathlib import Path
 
-from gpulab.config import BatchClassConfig, BatchingConfig, ControlConfig, load_run_config
+from gpulab.config import BatchClassConfig, BatchingConfig, ControlConfig, StagingConfig, load_run_config
 from gpulab.runtime.models import ModelRegistry
 from gpulab.serving.batching import BatchLimits, Wait, plan_batch
 from gpulab.serving.ledger import Ledger
@@ -97,17 +97,19 @@ class Harness:
 
     def __init__(self, policy="uncontrolled", devices=((("gpuA"), ["resnet50", "mobilenet_v3_large"]),
                                                        (("gpuB"), ["resnet50", "mobilenet_v3_large"])),
-                 slots=2, pace=None, contexts=False, control=None, **cfg_over):
+                 slots=2, pace=None, contexts=False, control=None, staging=False, **cfg_over):
         cfg = load_run_config(ROOT / "configs/fake.toml")
         cfg = dataclasses.replace(cfg, batching=BatchingConfig(BatchClassConfig(1, 0.0), BatchClassConfig(1, 0.0)),
                                   worker_slots=slots, **cfg_over)
-        self.sent, self.accept, self.terminal = [], True, []
+        if staging:
+            cfg = dataclasses.replace(cfg, staging=StagingConfig(enabled=True))
+        self.sent, self.accept, self.terminal, self.holds, self.hold_accept = [], True, [], [], True
         costs = SoloCosts({"resnet50": (4 * MS, 2 * MS), "mobilenet_v3_large": (2 * MS, 1 * MS)})
         pol = make_policy(PolicyConfig(policy, pace_rate_samples_per_s=pace, pace_burst_samples=8,
                                        control=control or ControlConfig()), costs)
         self.ledger = Ledger()
         self.s = Scheduler(cfg, REG, self.ledger, pol, self._send, lambda e, r: self.terminal.append(e.request.request_id),
-                           costs)
+                           costs, self._send_hold)
         for uuid, models in devices:
             if contexts:  # one worker process per model, each a single slot bound to its model
                 self.s.add_device(uuid, 1, models, len(models), list(models))
@@ -118,6 +120,11 @@ class Harness:
         if self.accept:
             self.sent.append(batch)
         return self.accept
+
+    def _send_hold(self, device_uuid, hold):
+        if self.hold_accept:
+            self.holds.append((device_uuid, hold))
+        return self.hold_accept
 
     def add(self, rid, now=0, **kw):
         r = req(rid, now=now, **kw)

@@ -1,0 +1,12 @@
+# P5.4 shifting load, calibration seeds: the critical stream alone.
+name = "p5_4_shift_cal_floor"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_4_shift_floor.toml"]
+repetitions = 3
+seed_base = 19300
+cooldown_s = 4.0
+
+[[policies]]
+name = "static_gate"
+label = "critical-only"

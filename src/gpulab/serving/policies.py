@@ -356,7 +356,7 @@ class PolicyConfig:
     # (None keeps the worst-case rule). The arrival rate is measured over `arrival_window_s`.
     miss_budget: float | None = None
     arrival_window_s: float = 10.0
-    control: ControlConfig = ControlConfig()  # `controlled_gate` and `adaptive` only
+    control: ControlConfig = ControlConfig()  # `controlled_gate`, `scheduled_gate` and `adaptive` only
     label: str | None = None  # suite runs only: names the run directory when one policy appears with several settings
 
 
@@ -381,9 +381,11 @@ def make_policy(cfg: PolicyConfig, costs: SoloCosts | None = None) -> Policy:
                               round(cfg.safety_margin_ms * 1e6))
         return InterferencePolicy(protected, costs, cfg.when_exposed, miss_budget=cfg.miss_budget,
                                   arrival_window_ns=round(cfg.arrival_window_s * NS))
-    if cfg.name in {"controlled_gate", "adaptive"}:
-        from gpulab.serving.controller import AdaptiveGate, ControlledGate
+    if cfg.name in {"controlled_gate", "scheduled_gate", "adaptive"}:
+        from gpulab.serving.controller import AdaptiveGate, ControlledGate, ScheduledGate
 
         validate_control(cfg.control)
-        return (AdaptiveGate if cfg.name == "adaptive" else ControlledGate)(cfg.control, costs)
+        if cfg.name == "scheduled_gate" and not cfg.control.rate_caps:
+            raise ValueError("scheduled_gate needs control.rate_caps (one more entry than control.rate_bounds_per_s)")
+        return {"adaptive": AdaptiveGate, "scheduled_gate": ScheduledGate}.get(cfg.name, ControlledGate)(cfg.control, costs)
     raise ValueError(f"unknown policy {cfg.name!r}")

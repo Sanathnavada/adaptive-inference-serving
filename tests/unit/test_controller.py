@@ -571,3 +571,72 @@ class AdaptiveGateEndToEndTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScheduledGateTest(unittest.TestCase):
+    """The cap follows the measured critical arrival rate through the table; it drops at once and rises only after calm ticks."""
+
+    CFG = ControlConfig(tick_ms=100.0, window_s=1.0, exit_low_ticks=3, rate_bounds_per_s=(22.0,), rate_caps=(8, 2))
+
+    class Sink:
+        def __init__(self):
+            self.events = []
+
+        def append(self, kind, t_ns, request_ids=(), **fields):
+            self.events.append((kind, t_ns, fields.get("data")))
+
+    def run_rates(self, phases):
+        """phases: (seconds, requests per second); one request offered at each arrival, ticks every 100 ms."""
+        h = Harness("scheduled_gate", devices=(("gpuA", ["mobilenet_v3_large", "resnet50"]),), control=self.CFG)
+        h.ledger.sink = sink = self.Sink()
+        caps, now, n = [], 0, 0
+        for seconds, rate in phases:
+            end = now + round(seconds * NS)
+            gap = round(NS / rate)
+            next_arrival = now
+            while now < end:
+                while next_arrival <= now:
+                    h.add(f"c{n}", model="mobilenet_v3_large", samples=1, deadline=next_arrival + 500 * MS, now=next_arrival)
+                    n += 1
+                    next_arrival += gap
+                h.s.on_tick(now)
+                caps.append((now, h.s.policy.state.background_max_batch))
+                now += 100 * MS
+        return h, sink, caps
+
+    def test_cap_for_rate_table(self):
+        from gpulab.serving.controller import cap_for_rate
+        self.assertEqual([cap_for_rate((22.0,), (8, 2), r) for r in (0.0, 21.9, 22.0, 90.0)], [8, 8, 2, 2])
+        self.assertEqual([cap_for_rate((10.0, 30.0), (8, 4, 2), r) for r in (5.0, 10.0, 29.0, 30.0)], [8, 4, 4, 2])
+
+    def test_the_cap_follows_the_load_and_every_change_is_journaled(self):
+        h, sink, caps = self.run_rates([(3.0, 15.0), (3.0, 30.0), (4.0, 15.0)])
+        by_time = dict(caps)
+        self.assertEqual(by_time[2_500 * MS], 8)  # quiet: the large cap
+        self.assertEqual(by_time[5_900 * MS], 2)  # busy: the small cap, reached within the window length of the change
+        self.assertEqual(caps[-1][1], 8)  # quiet again: restored
+        changes = [d for k, _, d in sink.events if k == "control"]
+        self.assertTrue(changes and all(d["decision"] == "scheduled" and d["changed"] for d in changes))
+        self.assertEqual([(d["cap_from"], d["cap_to"]) for d in changes][-2:], [(8, 2), (2, 8)])
+
+    def test_the_drop_is_immediate_but_the_rise_waits_for_calm_ticks(self):
+        h, sink, caps = self.run_rates([(2.0, 30.0), (2.0, 15.0)])
+        times = [t for k, t, d in sink.events if k == "control"]
+        self.assertGreaterEqual(len(times), 1)
+        rise = next(t for t, cap in caps if t > 2_000 * MS and cap == 8)
+        self.assertGreaterEqual(rise - 2_000 * MS, 300 * MS)  # at least exit_low_ticks ticks after the load fell
+
+    def test_an_unknown_rate_changes_nothing(self):
+        h = Harness("scheduled_gate", devices=(("gpuA", ["resnet50"]),), control=self.CFG)
+        self.assertEqual(h.s.policy.on_tick(5 * NS), [])
+        self.assertEqual(h.s.policy.state.background_max_batch, 2)  # starts at the busiest rate's cap
+
+    def test_config_is_validated(self):
+        for kwargs, why in (({"rate_bounds_per_s": (22.0,), "rate_caps": (8,)}, "one more entry"),
+                            ({"rate_bounds_per_s": (30.0, 20.0), "rate_caps": (8, 4, 2)}, "ascending"),
+                            ({"rate_bounds_per_s": (22.0,), "rate_caps": (8, 3)}, "rungs")):
+            with self.assertRaisesRegex(ConfigError, why, msg=str(kwargs)):
+                validate_control(ControlConfig(**kwargs))
+        from gpulab.serving.policies import PolicyConfig, make_policy
+        with self.assertRaisesRegex(ValueError, "rate_caps"):
+            make_policy(PolicyConfig("scheduled_gate"))

@@ -1,0 +1,15 @@
+# P5.4 held-out, shifting load: the unstaged cap 4 arm added after review (the registered baseline was cap 2), same seeds 19400 to 19404, no tuning. Rules: docs/experiments/p5_4_design.md, part 3.
+name = "p5_4_shift_eval_cap4"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_4_shift.toml"]
+repetitions = 5
+seed_base = 19400
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4

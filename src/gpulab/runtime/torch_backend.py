@@ -17,6 +17,7 @@ from gpulab.runtime.backend import MemorySnapshot, ResidencyInfo
 from gpulab.runtime.memory import ModelFootprint
 from gpulab.runtime.fixtures import FixtureProvider, hash_seed
 from gpulab.runtime.models import ModelSpec
+from gpulab.runtime.stages import StagingSpec, plan_stages
 from gpulab.types import Batch, Completion, ModelKey, Result
 
 DTYPES = {"fp32": torch.float32, "fp16": torch.float16}
@@ -36,6 +37,19 @@ def build_module(spec: ModelSpec) -> nn.Module:
         else:
             raise ValueError(f"unknown factory_id {spec.factory_id!r}")  # allowlist: no dynamic imports
     return m.to(DTYPES[spec.precision]).eval()
+
+
+def build_units(factory_id: str, module: nn.Module) -> list[nn.Module]:
+    """The model as consecutive units that share its weights; running them in order equals module(x). A stage is a run of units."""
+    if factory_id == "torchvision.resnet50":
+        return [nn.Sequential(module.conv1, module.bn1, module.relu, module.maxpool),
+                *module.layer1, *module.layer2, *module.layer3, *module.layer4,  # one unit per residual block
+                nn.Sequential(module.avgpool, nn.Flatten(1), module.fc)]
+    if factory_id == "torchvision.mobilenet_v3_large":
+        return [*module.features, nn.Sequential(module.avgpool, nn.Flatten(1), module.classifier)]
+    if factory_id == "torch.transformer_encoder_6x512":
+        return [*module.layers] + ([module.norm] if module.norm is not None else [])
+    raise RuntimeError(f"staging has no unit split for model factory {factory_id!r}")
 
 
 def weight_hash(module: nn.Module) -> str:
@@ -72,18 +86,34 @@ class _Slot:
 
 
 @dataclass(slots=True)
+class _StagedState:
+    """A batch running as stages. The activation is the input of the next stage to launch; a stage counts as complete once its end event fired."""
+    stages: list[nn.Module]
+    stream: torch.cuda.Stream
+    activation: torch.Tensor
+    next_stage: int = 0
+    completed: int = 0
+    stage_events: list[tuple[torch.cuda.Event, torch.cuda.Event]] = field(default_factory=list)
+    blocked_since_ns: int | None = None
+    hold_ns: int = 0
+    forced_releases: int = 0
+    unheld: bool = False  # the hold limit expired: the remaining stages run without waiting
+
+
+@dataclass(slots=True)
 class LaunchHandle:
     batch: Batch
     slot_id: int
     model_id: str
     ev: dict[str, torch.cuda.Event]
     dev_in: torch.Tensor
-    dev_out: torch.Tensor
+    dev_out: torch.Tensor | None  # None until a staged batch has launched its last stage
     host_out: torch.Tensor
     received_ns: int
     launch_start_ns: int
     launch_end_ns: int
     has_h2d: bool
+    staged: "_StagedState | None" = None
 
 
 class TorchBackend:
@@ -100,10 +130,15 @@ class TorchBackend:
         self._models: dict[str, tuple[ModelSpec, nn.Module]] = {}
         self._active: dict[int, LaunchHandle] = {}
         self.pinned_ok = True
+        self._staging: StagingSpec | None = None
+        self._stage_modules: dict[str, list[nn.Module]] = {}  # model_id -> stage modules, planned at warm-up
+        self.stage_plans: dict[str, dict] = {}  # model_id -> unit ranges and measured times, reported to the controller
+        self._hold = False
 
     # ---- lifecycle ----
     def prepare(self, device_index: int, slot_ids: tuple[int, ...], generation: int = 1,
-                stream_priorities: dict[str, int] | None = None) -> None:
+                stream_priorities: dict[str, int] | None = None, staging: StagingSpec | None = None) -> None:
+        self._staging = staging
         torch.cuda.init()
         self.device = torch.device("cuda", device_index)
         torch.cuda.set_device(self.device)
@@ -167,6 +202,32 @@ class TorchBackend:
                     with torch.cuda.stream(extra), torch.inference_mode():
                         module(slot.buffers[(spec.id, n)].dev_in)
                     extra.synchronize()
+        if self._staging is not None and spec.id not in self._stage_modules:
+            self._plan_stages(spec, module, sample_counts)
+
+    def _plan_stages(self, spec: ModelSpec, module: nn.Module, sample_counts: list[int]) -> None:
+        """Time each unit at the largest warmed batch and group consecutive units into stages of about equal duration."""
+        units = build_units(spec.factory_id, module)
+        slot = next(iter(self._slots.values()))
+        n = max(sample_counts)
+        x0 = slot.buffers[(spec.id, n)].dev_in
+        runs = []
+        with torch.cuda.stream(slot.stream), torch.inference_mode():
+            for _ in range(4):  # the first pass is warm-up and is discarded
+                x, pairs = x0, []
+                for u in units:
+                    e0, e1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                    e0.record(slot.stream)
+                    x = u(x)
+                    e1.record(slot.stream)
+                    pairs.append((e0, e1))
+                runs.append(pairs)
+        slot.stream.synchronize()
+        unit_ms = [sorted(run[i][0].elapsed_time(run[i][1]) for run in runs[1:])[1] for i in range(len(units))]
+        ranges = plan_stages([max(t, 1e-6) for t in unit_ms], self._staging.stages)
+        self._stage_modules[spec.id] = [nn.Sequential(*units[a:b]) for a, b in ranges]
+        self.stage_plans[spec.id] = {"unit_ranges": [list(r) for r in ranges], "unit_ms": [round(t, 4) for t in unit_ms],
+                                     "stage_ms": [round(sum(unit_ms[a:b]), 4) for a, b in ranges], "planned_samples": n}
 
     def measure_footprint(self, model_key: ModelKey, sample_counts: list[int]) -> ModelFootprint:
         """Peak extra allocation of one executing batch over the resident weights. Needs a quiescent device:
@@ -229,8 +290,10 @@ class TorchBackend:
             for req, (a, b) in zip(batch.requests, batch.slices):
                 bufs.host_in[a:b].copy_(self.fixtures.materialize(req.input))
         launch_start = _NOW()
-        ev = {k: torch.cuda.Event(enable_timing=True) for k in ("fwd0", "fwd1", "done")}
         has_h2d = bufs.host_in is not None
+        if self._staging is not None and batch.requests[0].traffic_class.value in self._staging.classes:
+            return self._submit_staged(batch, slot, stream, bufs, mid, received, launch_start, has_h2d)
+        ev = {k: torch.cuda.Event(enable_timing=True) for k in ("fwd0", "fwd1", "done")}
         if has_h2d:
             ev["h2d0"], ev["h2d1"] = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
         with torch.cuda.device(self.device), torch.cuda.stream(stream), torch.inference_mode():
@@ -250,8 +313,67 @@ class TorchBackend:
         self._active[slot_id] = handle
         return handle
 
+    def _submit_staged(self, batch: Batch, slot: _Slot, stream: torch.cuda.Stream, bufs: _SlotBuffers, mid: str,
+                       received: int, launch_start: int, has_h2d: bool) -> LaunchHandle:
+        if mid not in self._stage_modules:
+            raise RuntimeError(f"model {mid} has no stage plan (staging was not enabled when it was warmed)")
+        ev = {}
+        with torch.cuda.device(self.device), torch.cuda.stream(stream), torch.inference_mode():
+            if has_h2d:
+                ev["h2d0"], ev["h2d1"] = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                ev["h2d0"].record(stream)
+                bufs.dev_in.copy_(bufs.host_in, non_blocking=self.pinned_ok)
+                ev["h2d1"].record(stream)
+        state = _StagedState(self._stage_modules[mid], stream, bufs.dev_in)
+        slot.busy = True
+        handle = LaunchHandle(batch, batch.slot.slot_id, mid, ev, bufs.dev_in, None, bufs.host_out, received, launch_start,
+                              launch_start, has_h2d, state)
+        self._active[batch.slot.slot_id] = handle
+        self.advance(handle)
+        return handle
+
+    def set_hold(self, hold: bool) -> None:
+        self._hold = hold
+
+    def advance(self, handle: LaunchHandle) -> None:
+        """Launch the next stage(s) of a staged batch. At most 1 + lookahead stages are queued on the GPU, so a hold takes effect
+        after at most that many stages. A hold delays a launch until it lifts or the batch has been held for `hold_max_ms` in total."""
+        st = handle.staged
+        if st is None or st.next_stage >= len(st.stages):
+            return
+        while st.completed < len(st.stage_events) and st.stage_events[st.completed][1].query():
+            st.completed += 1
+        while st.next_stage < len(st.stages) and len(st.stage_events) - st.completed <= self._staging.lookahead_stages:
+            now = _NOW()
+            if self._hold and not st.unheld:
+                if st.blocked_since_ns is None:
+                    st.blocked_since_ns = now
+                if st.hold_ns + (now - st.blocked_since_ns) < round(self._staging.hold_max_ms * 1e6):
+                    return
+                st.forced_releases += 1
+                st.unheld = True
+            if st.blocked_since_ns is not None:
+                st.hold_ns += now - st.blocked_since_ns
+                st.blocked_since_ns = None
+            self._launch_stage(handle, st)
+
+    def _launch_stage(self, handle: LaunchHandle, st: _StagedState) -> None:
+        e0, e1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        with torch.cuda.device(self.device), torch.cuda.stream(st.stream), torch.inference_mode():
+            e0.record(st.stream)
+            st.activation = st.stages[st.next_stage](st.activation)
+            e1.record(st.stream)
+            st.stage_events.append((e0, e1))
+            st.next_stage += 1
+            if st.next_stage == len(st.stages):
+                handle.dev_out = st.activation
+                handle.host_out.copy_(st.activation, non_blocking=self.pinned_ok)
+                handle.ev["done"] = torch.cuda.Event(enable_timing=True)
+                handle.ev["done"].record(st.stream)
+                handle.launch_end_ns = _NOW()
+
     def poll(self, handle: LaunchHandle) -> Completion | None:
-        if not handle.ev["done"].query():
+        if "done" not in handle.ev or not handle.ev["done"].query():
             return None
         observed = _NOW()
         ev = handle.ev
@@ -265,11 +387,15 @@ class TorchBackend:
                 raw if self.output_mode == "tensor" else None, hashlib.sha256(raw).hexdigest()))
         self._slots[handle.slot_id].busy = False
         del self._active[handle.slot_id]
+        st = handle.staged
+        forward_ms = sum(a.elapsed_time(b) for a, b in st.stage_events) if st else ev["fwd0"].elapsed_time(ev["fwd1"])
         return Completion(
             handle.batch.batch_id, handle.batch.slot, tuple(results), handle.received_ns, handle.launch_start_ns,
-            handle.launch_end_ns, observed, _NOW(), cuda_forward_ms=ev["fwd0"].elapsed_time(ev["fwd1"]),
+            handle.launch_end_ns, observed, _NOW(), cuda_forward_ms=forward_ms,
             cuda_h2d_ms=ev["h2d0"].elapsed_time(ev["h2d1"]) if handle.has_h2d else None,
-            cuda_d2h_ms=None)  # the d2h copy is not separately bracketed: it follows forward on the same stream
+            cuda_d2h_ms=None,  # the d2h copy is not separately bracketed: it follows forward on the same stream
+            stages=len(st.stages) if st else 1, hold_ms=round(st.hold_ns / 1e6, 3) if st else 0.0,
+            forced_releases=st.forced_releases if st else 0)
 
     def burn(self, seconds: float) -> int:
         """Keep the GPU busy so clocks and power state are up before measurement starts. No outputs are produced

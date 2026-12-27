@@ -1,0 +1,22 @@
+# P5.4 held-out, phased load, staged hold (4 stages, lookahead 0): strict-gate caps 4 and 8. Seeds 19000 to 19004. Design: docs/experiments/p5_4_design.md.
+name = "p5_4_eval_phased_staged"
+config = "configs/local_resident_staged_la0.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_phased_r36_d150.toml"]
+repetitions = 5
+seed_base = 19000
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8

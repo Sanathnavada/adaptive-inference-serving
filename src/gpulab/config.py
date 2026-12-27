@@ -134,6 +134,17 @@ class DeviceConfig:
 
 
 @dataclasses.dataclass(frozen=True)
+class StagingConfig:
+    """Staged execution with a hold (design 4.2.2): batches of the listed classes run as stages, and the controller can hold them
+    between stages while urgent work is waiting or running on the device."""
+    enabled: bool = False
+    stages: int = 4  # target stages per forward pass (a model with fewer units gets fewer)
+    lookahead_stages: int = 0  # stages queued on the GPU beyond the running one; a hold takes effect after at most 1 + this many stages
+    hold_max_ms: float = 200.0  # a held batch resumes after this long even if the hold persists (journaled as a forced release)
+    classes: tuple[str, ...] = ("background",)
+
+
+@dataclasses.dataclass(frozen=True)
 class MpsShareConfig:
     model_id: str
     thread_percentage: int  # share of the SMs this model's worker may use under the CUDA MPS daemon (1 to 100)
@@ -195,6 +206,7 @@ class RunConfig:
     server: ServerConfig = ServerConfig()
     batching: BatchingConfig = BatchingConfig()
     stream_priority: StreamPriorityConfig = StreamPriorityConfig()
+    staging: StagingConfig = StagingConfig()
     mps_shares: tuple[MpsShareConfig, ...] = ()  # per-model SM share, contexts mode under an MPS daemon; unset models are unlimited
     adaptive: AdaptiveConfig = AdaptiveConfig()
 
@@ -213,6 +225,18 @@ def validate_run_config(cfg: RunConfig) -> None:
     if cfg.mode in {"serial", "contexts"} and cfg.worker_slots != 1:
         raise ConfigError(f"config.worker_slots must be 1 in {cfg.mode} mode (one credit per worker process in "
                           "contexts mode, one in flight per device in serial mode)")
+    st = cfg.staging
+    if st.enabled:
+        if cfg.mode == "serial":
+            raise ConfigError("config.staging.enabled needs mode = \"streams\" or \"contexts\": in serial mode a held batch would keep the only credit, so urgent work could never start")
+        if st.stages < 2:
+            raise ConfigError(f"config.staging.stages must be at least 2, got {st.stages}")
+        if st.lookahead_stages < 0:
+            raise ConfigError(f"config.staging.lookahead_stages must be >= 0, got {st.lookahead_stages}")
+        if st.hold_max_ms <= 0:
+            raise ConfigError(f"config.staging.hold_max_ms must be positive, got {st.hold_max_ms}")
+        if not st.classes or not set(st.classes) <= {"critical", "background"}:
+            raise ConfigError(f"config.staging.classes must be a non-empty subset of critical and background, got {list(st.classes)}")
     if cfg.mps_shares:
         if cfg.mode != "contexts":
             raise ConfigError("config.mps_shares only applies to mode = \"contexts\" (one worker process per model)")
@@ -321,8 +345,8 @@ def load_scenario(path: str | Path) -> ScenarioConfig:
 
 @dataclasses.dataclass(frozen=True)
 class ControlConfig:
-    """Settings of the `controlled_gate` and `adaptive` policies (design 8). Only the first four apply to
-    `controlled_gate`; the rest drive the `adaptive` control loop."""
+    """Settings of the `controlled_gate`, `scheduled_gate` and `adaptive` policies (design 8). Only the first four apply to
+    `controlled_gate`; `rate_bounds_per_s` and `rate_caps` drive `scheduled_gate`; the rest drive the `adaptive` control loop."""
     cap_ladder: tuple[int, ...] = (2, 4, 8)  # background batch caps in samples, ascending: the knob's rungs
     cap: int | None = None  # starting rung; None: the largest
     credits: int = 1  # background batches a device may run at once (the limit and the starting value)
@@ -339,6 +363,8 @@ class ControlConfig:
     severe_queue_depth: int = 4  # this many critical requests queued is severe at once
     slack_margin_ms: float = 5.0  # two or more queued with the oldest this close to its deadline is severe
     max_backoff_doublings: int = 3  # each failed restore doubles the low ticks needed, up to this many times
+    rate_bounds_per_s: tuple[float, ...] = ()  # scheduled_gate: ascending critical arrival rates (per second) at which the cap changes
+    rate_caps: tuple[int, ...] = ()  # scheduled_gate: cap below the first bound, between bounds, and at or above the last (one more entry than bounds)
 
 
 def validate_control(c: ControlConfig, where: str = "control") -> None:
@@ -363,12 +389,20 @@ def validate_control(c: ControlConfig, where: str = "control") -> None:
             raise ConfigError(f"{where}.{name} must be >= 1, got {getattr(c, name)}")
     if c.cooldown_ms < 0 or c.max_backoff_doublings < 0:
         raise ConfigError(f"{where}: cooldown_ms and max_backoff_doublings must be >= 0")
+    if c.rate_caps or c.rate_bounds_per_s:
+        if len(c.rate_caps) != len(c.rate_bounds_per_s) + 1:
+            raise ConfigError(f"{where}: rate_caps needs one more entry than rate_bounds_per_s, got {len(c.rate_caps)} caps "
+                              f"for {len(c.rate_bounds_per_s)} bounds")
+        if any(b <= 0 for b in c.rate_bounds_per_s) or list(c.rate_bounds_per_s) != sorted(set(c.rate_bounds_per_s)):
+            raise ConfigError(f"{where}.rate_bounds_per_s must be positive and strictly ascending, got {c.rate_bounds_per_s}")
+        if any(cap not in c.cap_ladder for cap in c.rate_caps):
+            raise ConfigError(f"{where}.rate_caps must be rungs of cap_ladder {c.cap_ladder}, got {c.rate_caps}")
 
 
 @dataclasses.dataclass(frozen=True)
 class PolicyEntry:
     name: Literal["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced", "interference",
-                  "controlled_gate", "adaptive"]
+                  "controlled_gate", "scheduled_gate", "adaptive"]
     pace_rate_samples_per_s: float | None = None
     pace_burst_samples: int = 8
     profile_path: str | None = None

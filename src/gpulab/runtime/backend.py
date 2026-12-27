@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from gpulab.runtime.models import ModelSpec
+from gpulab.runtime.stages import StagingSpec
 from gpulab.types import Batch, Completion, ModelKey
 
 
@@ -28,7 +29,7 @@ class ResidencyInfo:
 
 class ExecutionBackend(Protocol):
     def prepare(self, device_index: int, slot_ids: tuple[int, ...], generation: int = 1,
-                stream_priorities: dict[str, int] | None = None) -> None: ...
+                stream_priorities: dict[str, int] | None = None, staging: StagingSpec | None = None) -> None: ...
     def load(self, spec: ModelSpec) -> ResidencyInfo: ...
     def warm(self, model_key: ModelKey, sample_counts: list[int]) -> None: ...
     def submit(self, batch: Batch, slot_id: int) -> object: ...

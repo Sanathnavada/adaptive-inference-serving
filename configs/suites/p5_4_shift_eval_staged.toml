@@ -1,0 +1,22 @@
+# P5.4 held-out, shifting load (p5_4_shift): fixed caps 4 and 8 with the staged hold. Seeds 19400 to 19404. Rules: docs/experiments/p5_4_design.md, part 3.
+name = "p5_4_shift_eval_staged"
+config = "configs/local_resident_staged_la0.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_4_shift.toml"]
+repetitions = 5
+seed_base = 19400
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "staged-cap4"
+
+[policies.control]
+cap = 4
+
+[[policies]]
+name = "controlled_gate"
+label = "staged-cap8"
+
+[policies.control]
+cap = 8

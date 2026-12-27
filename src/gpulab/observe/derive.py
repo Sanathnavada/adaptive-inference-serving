@@ -127,7 +127,7 @@ REQUEST_COLUMNS = ("request_id", "model_id", "traffic_class", "samples", "state"
                    "service_ms", "batch_id", "abandoned")
 BATCH_COLUMNS = ("batch_id", "decision_id", "dispatch_ns", "done_ns", "device_uuid", "slot_id", "model_id", "traffic_class",
                  "total_samples", "request_count", "assemble_ns", "launch_ns", "gpu_wait_ns", "extract_ns",
-                 "cuda_forward_ms", "cuda_h2d_ms", "error_code")
+                 "cuda_forward_ms", "cuda_h2d_ms", "stages", "hold_ms", "forced_releases", "error_code")
 DECISION_COLUMNS = ("decision_id", "batch_id", "t_ns", "policy", "reason", "flush", "considered_count", "considered")
 
 
@@ -166,7 +166,8 @@ def batch_and_decision_tables(events: list[dict]) -> tuple[list[dict], list[dict
                               "considered_count": len(considered), "considered": " | ".join(considered)})
         elif kind == "batch_done" and bid in batches:
             batches[bid].update(done_ns=ev["t_ns"], **{k: d.get(k) for k in (
-                "assemble_ns", "launch_ns", "gpu_wait_ns", "extract_ns", "cuda_forward_ms", "cuda_h2d_ms")})
+                "assemble_ns", "launch_ns", "gpu_wait_ns", "extract_ns", "cuda_forward_ms", "cuda_h2d_ms", "stages",
+                "hold_ms", "forced_releases")})
         elif kind == "batch_error" and bid in batches:
             batches[bid]["error_code"] = d.get("code")
     return list(batches.values()), decisions

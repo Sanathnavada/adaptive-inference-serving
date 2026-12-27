@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from gpulab.runtime.backend import MemorySnapshot, ResidencyInfo
 from gpulab.runtime.models import ModelSpec
+from gpulab.runtime.stages import StagingSpec
 from gpulab.types import Batch, Completion, ModelKey, Result
 
 
@@ -85,14 +86,21 @@ class FakeBackend:
         self.generation = 1
         self._slots: dict[int, tuple[Batch, int, int]] = {}  # slot -> (batch, done_ns, received_ns)
         self._loaded: set[str] = set()
+        self._staging: StagingSpec | None = None
+        self._staged: dict[int, dict] = {}  # slot -> stage progress of a staged batch
+        self._hold = False
+        self.stage_plans: dict[str, dict] = {}
 
     def prepare(self, device_index: int, slot_ids: tuple[int, ...], generation: int = 1,
-                stream_priorities: dict[str, int] | None = None) -> None:
+                stream_priorities: dict[str, int] | None = None, staging: StagingSpec | None = None) -> None:
+        self._staging = staging
         self.device_uuid, self.generation, self.slot_ids = f"fake-gpu-{device_index}", generation, slot_ids
         self.stream_priorities = dict(stream_priorities or {})
 
     def load(self, model_spec: ModelSpec) -> ResidencyInfo:
         self._loaded.add(model_spec.id)
+        if self._staging is not None:
+            self.stage_plans[model_spec.id] = {"stages": self._staging.stages}
         return ResidencyInfo(model_spec.key, "fake", 0, 0)
 
     def warm(self, model_key: ModelKey, sample_counts: list[int]) -> None:
@@ -110,19 +118,55 @@ class FakeBackend:
         for other in busy:
             service = round(service * self.spec.pair_penalty.get((batch.model.model_id, other), 1.0))
         self._slots[slot_id] = (batch, received + service, received)
+        if self._staging is not None and batch.requests[0].traffic_class.value in self._staging.classes:
+            stage_ns = max(service // self._staging.stages, 1)
+            self._staged[slot_id] = {"stage_ns": stage_ns, "index": 0, "stage_end": received + stage_ns, "blocked_since": None,
+                                     "hold_ns": 0, "forced": 0, "unheld": False}
+            self._slots[slot_id] = (batch, received + stage_ns * self._staging.stages, received)
         return slot_id
+
+    def set_hold(self, hold: bool) -> None:
+        self._hold = hold
+
+    def advance(self, handle: int) -> None:
+        """A staged fake batch moves to its next stage at each boundary unless held; the hold limit lets it through, as on a GPU."""
+        st = self._staged.get(handle)
+        if st is None:
+            return
+        now = self._now()
+        while st["index"] < self._staging.stages - 1 and now >= st["stage_end"]:
+            if self._hold and not st["unheld"]:
+                if st["blocked_since"] is None:
+                    st["blocked_since"] = st["stage_end"]
+                if st["hold_ns"] + (now - st["blocked_since"]) < round(self._staging.hold_max_ms * 1e6):
+                    break
+                st["forced"] += 1
+                st["unheld"] = True
+            start = st["stage_end"]
+            if st["blocked_since"] is not None:
+                st["hold_ns"] += now - st["blocked_since"]
+                start, st["blocked_since"] = now, None
+            st["index"] += 1
+            st["stage_end"] = start + st["stage_ns"]
 
     def poll(self, handle: int) -> Completion | None:
         batch, done_ns, received = self._slots[handle]
         now = self._now()
-        if now < done_ns:
+        st = self._staged.get(handle)
+        if st is not None:
+            if st["index"] < self._staging.stages - 1 or now < st["stage_end"]:
+                return None
+        elif now < done_ns:
             return None
         del self._slots[handle]
+        self._staged.pop(handle, None)
         results = tuple(
             Result(r.request_id, "failed", error_code="fake_failure") if r.request_id in self.spec.fail_request_ids
             else _fake_result(r)
             for r in batch.requests)
-        return Completion(batch.batch_id, batch.slot, results, received, received, received, now, now)
+        extra = {} if st is None else {"stages": self._staging.stages, "hold_ms": round(st["hold_ns"] / 1e6, 3),
+                                       "forced_releases": st["forced"]}
+        return Completion(batch.batch_id, batch.slot, results, received, received, received, now, now, **extra)
 
     def unload(self, model_key: ModelKey) -> None:
         self._loaded.discard(model_key.model_id)

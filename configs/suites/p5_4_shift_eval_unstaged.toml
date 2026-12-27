@@ -1,0 +1,41 @@
+# P5.4 held-out, shifting load (p5_4_shift): fixed caps 2 and 8, the adaptive controller with the P5.3 settings, and the rate-scheduled cap, without staging. Seeds 19400 to 19404. Rules: docs/experiments/p5_4_design.md, part 3.
+name = "p5_4_shift_eval_unstaged"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_4_shift.toml"]
+repetitions = 5
+seed_base = 19400
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap2"
+
+[policies.control]
+cap = 2
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8
+
+[[policies]]
+name = "adaptive"
+label = "adaptive"
+
+[policies.control]
+floor_miss_ratio = 0.015
+target_miss_ratio = 0.02
+
+[[policies]]
+name = "scheduled_gate"
+label = "scheduled"
+
+[policies.control]
+window_s = 3.0
+tick_ms = 500.0
+exit_low_ticks = 4
+rate_bounds_per_s = [22.0]
+rate_caps = [8, 2]

@@ -18,6 +18,7 @@ from gpulab.types import Batch, Completion, RequestState, Request, Result, SlotK
 
 MS = 1_000_000
 Send = Callable[[Batch], bool]
+SendHold = Callable[[str, bool], bool]  # (device uuid, hold) -> whether the workers of that device were told
 OnTerminal = Callable[[LedgerEntry, Result | None], None]
 
 
@@ -67,8 +68,11 @@ class Stats:
 
 class Scheduler:
     def __init__(self, cfg: RunConfig, registry: ModelRegistry, ledger: Ledger, policy: Policy, send: Send,
-                 on_terminal: OnTerminal | None = None, solo: SoloCosts | None = None) -> None:
+                 on_terminal: OnTerminal | None = None, solo: SoloCosts | None = None,
+                 send_hold: SendHold | None = None) -> None:
         self.cfg, self.registry, self.ledger, self.policy, self._send = cfg, registry, ledger, policy, send
+        self._send_hold = send_hold if cfg.staging.enabled else None
+        self._hold_sent: dict[str, bool] = {}  # device uuid -> hold state its workers were last told
         self.on_terminal = on_terminal
         self.solo = solo or SoloCosts()
         self.queues = QueueSet(cfg.max_queue_per_key)
@@ -161,7 +165,8 @@ class Scheduler:
                 "launch_ns": comp.launch_end_ns - comp.launch_start_ns,
                 "gpu_wait_ns": (comp.gpu_done_observed_ns or comp.launch_end_ns) - comp.launch_end_ns,
                 "extract_ns": comp.result_ready_ns - (comp.gpu_done_observed_ns or comp.launch_end_ns),
-                "cuda_forward_ms": ms(comp.cuda_forward_ms), "cuda_h2d_ms": ms(comp.cuda_h2d_ms)})
+                "cuda_forward_ms": ms(comp.cuda_forward_ms), "cuda_h2d_ms": ms(comp.cuda_h2d_ms),
+                "stages": comp.stages, "hold_ms": comp.hold_ms, "forced_releases": comp.forced_releases})
         by_id = {r.request_id: r for r in comp.results}
         for req in batch.requests:
             res = by_id.get(req.request_id) or Result(req.request_id, "failed", error_code="missing_result")
@@ -218,6 +223,7 @@ class Scheduler:
                 raise ValueError(f"generation {generation} does not advance slot {i} (now {slot.generation})")
         for i in slot_ids:
             dev.slots[i].healthy, dev.slots[i].generation = True, generation
+        self._hold_sent.pop(uuid, None)  # the new worker process starts without a hold: send the current state again
         self.ledger.sink and self.ledger.sink.append("worker_recovered", now, [], data={
             "device": uuid, "slots": list(slot_ids), "generation": generation})
 
@@ -293,8 +299,36 @@ class Scheduler:
                 wake = now + MS if wake is None else min(wake, now + MS)  # mailbox full: retry shortly
                 break
             committed += 1
+        if not self._update_holds(now):
+            wake = now + MS if wake is None else min(wake, now + MS)  # mailbox full: tell the workers again shortly
         self._wake_ns = wake
         return committed
+
+    def _update_holds(self, now: int) -> bool:
+        """Tell each device's workers to hold staged batches while urgent work is running there, or is queued and has a free slot
+        to start in. A queued urgent request with no free slot does not hold: the staged batches must finish to free one.
+        Returns False if a hold message could not be sent (it is retried on the next dispatch)."""
+        if self._send_hold is None:
+            return True
+        queued_models = {m for (m, cls) in self.queues.keys() if cls == "critical"}
+        ok = True
+        for dev in self.devices.values():
+            running = any(s.busy and s.batch is not None and s.batch.requests[0].traffic_class.value == "critical"
+                          for s in dev.slots)
+            can_start = any(s.healthy and not s.busy and (
+                (s.bound_model is None and dev.ready_models & queued_models) or s.bound_model in queued_models)
+                for s in dev.slots)
+            want = running or can_start
+            if self._hold_sent.get(dev.uuid, False) == want:
+                continue
+            if self._send_hold(dev.uuid, want):
+                self._hold_sent[dev.uuid] = want
+                if self.ledger.sink is not None:
+                    self.ledger.sink.append("hold", now, [], data={
+                        "device": dev.uuid, "hold": want, "critical_running": running, "critical_can_start": can_start})
+            else:
+                ok = False
+        return ok
 
     def _commit(self, action: Action, now: int) -> bool:
         dev = self.devices[action.device_uuid]

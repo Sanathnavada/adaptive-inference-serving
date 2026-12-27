@@ -1,0 +1,29 @@
+# P5.4 shifting load, calibration seeds 19300 to 19302: caps 2, 4, 8 without staging.
+name = "p5_4_shift_cal_unstaged"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_4_shift.toml"]
+repetitions = 3
+seed_base = 19300
+cooldown_s = 4.0
+
+[[policies]]
+name = "controlled_gate"
+label = "cap2"
+
+[policies.control]
+cap = 2
+
+[[policies]]
+name = "controlled_gate"
+label = "cap4"
+
+[policies.control]
+cap = 4
+
+[[policies]]
+name = "controlled_gate"
+label = "cap8"
+
+[policies.control]
+cap = 8

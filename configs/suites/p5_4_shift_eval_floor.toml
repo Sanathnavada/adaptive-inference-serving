@@ -1,0 +1,12 @@
+# P5.4 held-out, shifting load (p5_4_shift): the critical stream alone. Seeds 19400 to 19404. Rules: docs/experiments/p5_4_design.md, part 3.
+name = "p5_4_shift_eval_floor"
+config = "configs/local_resident.toml"
+expect_mode = "streams"
+scenarios = ["configs/scenarios/p5_4_shift_floor.toml"]
+repetitions = 5
+seed_base = 19400
+cooldown_s = 4.0
+
+[[policies]]
+name = "static_gate"
+label = "critical-only"

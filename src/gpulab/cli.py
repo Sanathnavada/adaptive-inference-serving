@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run one scenario against the config's backend")
     run.add_argument("--policy", default="fifo_serial",
                      choices=["fifo_serial", "round_robin", "least_work", "uncontrolled", "static_gate", "paced",
-                              "interference", "controlled_gate", "adaptive"])
+                              "interference", "controlled_gate", "scheduled_gate", "adaptive"])
     run.add_argument("--control-cap", type=int, help="controlled_gate and adaptive: starting background batch cap, a rung of "
                                                     "the cap ladder (default the largest)")
     run.add_argument("--control-credits", type=int, default=1, help="controlled_gate and adaptive: background batches a device may run at once")
