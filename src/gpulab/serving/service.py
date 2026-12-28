@@ -21,6 +21,7 @@ from gpulab.runtime.supervisor import Supervisor, WorkerHandle
 from gpulab.runtime.stages import StagingSpec
 from gpulab.runtime.transport import BURN, COMPLETE, ERROR, EXECUTE, HOLD
 from gpulab.runtime.worker import WorkerProcessSpec
+from gpulab.serving.estimates import CostModel
 from gpulab.serving.gc_guard import GcGuard
 from gpulab.serving.ledger import Ledger, LedgerEntry
 from gpulab.serving.policies import PolicyConfig, SoloCosts, make_policy
@@ -175,27 +176,30 @@ class InferenceService:
             self._gc.start()
 
     def _bind_profile(self, policy) -> None:
-        """Give a profile-aware policy its cost model. A missing, unreadable or foreign profile is not an error here:
-        the policy falls back to the strict gate rule, the reason is journaled and kept in `profile_state`, and a
-        benchmark run that needed the profile is marked invalid."""
-        if not hasattr(policy, "bind_cost_model"):
+        """Give a profile-aware policy one cost model per device. A missing, unreadable or foreign profile is not an
+        error here: that device falls back to the strict gate rule, the reason is journaled and kept in
+        `profile_state`, and a benchmark run that needed the profile is marked invalid."""
+        if not hasattr(policy, "bind_cost_models"):
             return
-        cost, state = None, "fallback:no profile_path configured"
+        costs: dict[str, CostModel] = {}
+        state = "fallback:no profile_path configured"
         if self.policy_cfg.profile_path:
-            try:
-                torch_version = metadata.version("torch") if self.cfg.execution_kind == "real_cuda" else ""
-                prints = {read_device_fingerprint(u, self.cfg.execution_kind, torch_version) for u in self.devices}
-                if len(prints) != 1:
-                    raise ProfileError(f"{len(prints)} different device fingerprints; one profile covers one device type")
-                store = ProfileStore.load(Path(self.policy_cfg.profile_path).expanduser(), prints.pop())
-                sp = self.cfg.stream_priority
-                cost = store.cost_model(self.cfg.mode, self.cfg.fixture_mode,
-                                        priority_label({"critical": sp.critical, "background": sp.background}
-                                                       if self.cfg.mode == "streams" else {}))
-                state = f"loaded:{store.content_hash[:12]}"
-            except ProfileError as exc:
-                state = f"fallback:{exc}"
-        policy.bind_cost_model(cost, state)
+            torch_version = metadata.version("torch") if self.cfg.execution_kind == "real_cuda" else ""
+            sp = self.cfg.stream_priority
+            label = priority_label({"critical": sp.critical, "background": sp.background}
+                                   if self.cfg.mode == "streams" else {})
+            hashes, refused = [], []
+            for uuid in self.devices:  # a profile describes one card, so each device loads its own store
+                try:
+                    fingerprint = read_device_fingerprint(uuid, self.cfg.execution_kind, torch_version)
+                    store = ProfileStore.load_for_device(Path(self.policy_cfg.profile_path).expanduser(), fingerprint)
+                    costs[uuid] = store.cost_model(self.cfg.mode, self.cfg.fixture_mode, label)
+                    hashes.append(store.content_hash[:12])
+                except ProfileError as exc:
+                    refused.append(str(exc) if len(self.devices) == 1 else f"{uuid[:8]}: {exc}")
+            # "loaded:" only when every device has a profile, so a run that needs the profile is marked invalid otherwise
+            state = f"loaded:{'+'.join(hashes)}" if not refused else f"fallback:{' | '.join(refused)}"
+        policy.bind_cost_models(costs, state)
         self.profile_state = state
         self.journal.append("profile_bound", self.now_ns(), data={"state": state[:500]})
 

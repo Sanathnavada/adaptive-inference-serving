@@ -114,6 +114,22 @@ class ProfileStore:
         return store
 
     @classmethod
+    def load_for_device(cls, path: str | Path, expected: DeviceFingerprint) -> "ProfileStore":
+        """`path` is one store file or a folder of store files (one per card). Returns the store measured on
+        `expected`; when none matches, the error names every store that was refused and why."""
+        root = Path(path)
+        if not root.is_dir():
+            return cls.load(root, expected)
+        refused = []
+        for candidate in sorted(root.glob("*.json")):
+            try:
+                return cls.load(candidate, expected)
+            except ProfileError as exc:
+                refused.append(str(exc))
+        detail = " | ".join(refused) if refused else "the folder has no .json files"
+        raise ProfileError(f"{root}: no store in this folder was measured on this device ({detail})")
+
+    @classmethod
     def inspect(cls, path: str | Path) -> "ProfileStore":
         """Load and integrity-check a store without comparing it to a device. For reports and offline analysis only;
         anything that makes scheduling decisions must use `load`."""

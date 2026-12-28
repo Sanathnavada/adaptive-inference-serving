@@ -60,3 +60,16 @@ Re-grounded against the code (`serving/gc_guard.py`, `service.py`, `bench/live.p
 - **Documents.** The README now states problem, hypotheses, architecture, commands, requirements, results and limits; `results_summary.md` collects every finding with its report. Every number in the summary was checked against the linked report. Not verified: the 50 ms laptop floor figure (4 to 5%) is taken from the P5.0 report without a re-read of its raw runs.
 - **Sources.** [Close](https://making.close.com/posts/taming-the-python-gc/), [Rippling](https://www.rippling.com/blog/the-garbage-collector-fights-back), [Instagram](https://instagram-engineering.com/dismissing-python-garbage-collection-at-instagram-4dca40b29172) (search summaries and one engineering post each; thin evidence for the idle-sweep pattern itself, which no source evaluated).
 
+## Where the rental time went, and why the interference policy did not run
+
+The host ran about nine hours and cost about 3.8 dollars. The narrow result is mostly not a budget limit. Findings:
+
+- **Lost to an unchecked limit.** The first sweep and scale passes served no request: the config's `max_request_bytes` was smaller than the larger
+  batches, so every request was rejected and the runs still looked finished. Campaign checks now stop a stage whose runs served nothing.
+- **Lost to load search.** About two hours went on finding a load that costs deadlines on the 3090s, because the loads were first set from laptop
+  numbers. P7 derives the load from a measured solo batch time and queueing theory instead (`p7_a100_plan.md`).
+- **Idle gaps.** Cards sat idle between stages while the next one was prepared by hand; the stages are now one scripted pipeline.
+- **The interference policy.** It did not run on two cards for a code reason, not for time: one cost model and one fingerprint (see the plan, P6.6
+  gap). Per-card profiles were recorded on the host, so the profile side was ready. This is fixed in code and untested on real cards.
+- **Consequence for the conclusions.** Statements that the strict gate was never beaten hold for the policies that ran on these cards. They say
+  nothing about the interference policy on a roomier or two-card setup.

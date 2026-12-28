@@ -40,7 +40,7 @@ PROTECTED = Protected(CRIT, 16, 50 * MS, 2 * MS)  # budget 48 ms
 
 def policy(cost=TABLE, when_exposed="admit"):
     p = InterferencePolicy(PROTECTED, when_exposed=when_exposed)
-    p.bind_cost_model(cost, "loaded:test" if cost else "fallback:none")
+    p.bind_cost_models({"gpu0": cost} if cost else {}, "loaded:test" if cost else "fallback:none")
     return p
 
 
@@ -108,8 +108,47 @@ class QuantumTest(unittest.TestCase):
     def test_rebinding_a_cost_model_discards_cached_caps(self):
         p = policy()
         self.assertEqual(p.batch_cap(BG, "background")[0], 4)
-        p.bind_cost_model(Table({}, {BG: (2, 4)}), "loaded:other")
+        p.bind_cost_models({"gpu0": Table({}, {BG: (2, 4)})}, "loaded:other")
         self.assertEqual(p.batch_cap(BG, "background"), (None, "unknown_for_every_size"))
+
+
+class PerCardTest(unittest.TestCase):
+    """A profile describes one card: each device uses its own cost model and a device without one is a strict gate."""
+    SLOWER = Table({(CRIT, 16, BG, 2): est(30, rid="slow|r2"), (CRIT, 16, BG, 4): est(60, rid="slow|r4")},
+                   {BG: (2, 4, 8), CRIT: (16,)})
+
+    @staticmethod
+    def two_cards(slots_a, slots_b):
+        views = (DeviceView("gpu0", 0, True, frozenset((CRIT, BG)), tuple(slots_a)),
+                 DeviceView("gpu1", 1, True, frozenset((CRIT, BG)), tuple(slots_b)))
+        return Snapshot(0, views, {})
+
+    def test_the_cap_is_the_smallest_of_the_per_card_caps_and_says_so(self):
+        p = InterferencePolicy(PROTECTED)
+        p.bind_cost_models({"gpu0": TABLE, "gpu1": self.SLOWER}, "loaded:a+b")
+        self.assertEqual(p.batch_cap(BG, "background"), (2, "largest_feasible|min_over_2_devices"))
+
+    def test_a_card_without_a_profile_adds_no_cap_of_its_own(self):
+        p = InterferencePolicy(PROTECTED)
+        p.bind_cost_models({"gpu0": TABLE}, "fallback:gpu1: no store")
+        self.assertEqual(p.batch_cap(BG, "background"), (4, "largest_feasible"))
+
+    def test_each_card_is_admitted_by_its_own_profile(self):
+        p = InterferencePolicy(PROTECTED)
+        p.bind_cost_models({"gpu0": TABLE, "gpu1": self.SLOWER}, "loaded:a+b")
+        both_running = [running_critical(), SlotView(1, False)]
+        a = p.choose(self.two_cards(both_running, both_running), [prop(BG, "background", 4)])
+        self.assertIsInstance(a, Action)
+        self.assertEqual(a.device_uuid, "gpu0")  # 4 samples fit gpu0's profile; gpu1's own profile says 4 would miss
+        self.assertIn("co_run_within_margin", a.reason)
+
+    def test_a_card_without_a_profile_holds_background_next_to_critical_work(self):
+        p = InterferencePolicy(PROTECTED)
+        p.bind_cost_models({"gpu0": TABLE}, "fallback:gpu1: no store")
+        busy_a = [running_critical(0), running_critical(1)]  # gpu0 has no free slot
+        d = p.choose(self.two_cards(busy_a, [running_critical(), SlotView(1, False)]), [prop(BG, "background", 2)])
+        self.assertIsInstance(d, Defer)
+        self.assertIn("no_profile", d.reason)
 
 
 class AdmissionTest(unittest.TestCase):
@@ -256,7 +295,7 @@ class QueueExposureTest(unittest.TestCase):
 def qpolicy(budget=0.1, when_exposed="admit", window_s=10.0):
     p = InterferencePolicy(PROTECTED, when_exposed=when_exposed, miss_budget=budget,
                            arrival_window_ns=round(window_s * 1e9))
-    p.bind_cost_model(QTABLE, "loaded:test")
+    p.bind_cost_models({"gpu0": QTABLE}, "loaded:test")
     return p
 
 

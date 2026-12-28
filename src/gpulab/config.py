@@ -429,6 +429,7 @@ class SuiteConfig:
     expect_mode: str | None = None  # the run config's execution mode; a mismatch is a config error
     expect_background_max_samples: int | None = None  # the run config's background batch cap
     max_retries: int = 2  # re-runs of a run invalidated only by generator lag or mid-run service drift (0 to 5)
+    live: bool = False  # cpu_fake configs only: run the live service on fake workers instead of the simulation (rehearsals; closed-loop background needs it)
 
 
 def load_suite(path: str | Path) -> SuiteConfig:

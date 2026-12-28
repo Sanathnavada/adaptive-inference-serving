@@ -110,6 +110,28 @@ class InterferenceLiveTest(unittest.TestCase):
         self.assertEqual(self.background_dispatches_during_critical(events), [])  # strict gate rule held
         self.assertTrue(any(e["kind"] == "profile_bound" for e in events))
 
+    def test_a_folder_of_stores_supplies_the_one_measured_on_this_device(self):
+        store = ProfileStore.inspect(self.store_path)
+        folder = self.tmp / "stores"
+        folder.mkdir()
+        write_store(folder / "a_other_card.json", dataclasses.replace(store.fingerprint, driver_version="other"),
+                    store.records(), {})
+        shutil.copy(self.store_path, folder / "b_this_card.json")
+        _, _, manifest = self.run_policy("folder", 400.0, self.policy(400.0, profile_path=str(folder)))
+        self.assertEqual(manifest["status"], "complete", manifest.get("invalidation_reason"))
+        self.assertTrue(manifest["quality"]["profile_state"].startswith("loaded:"))
+
+    def test_a_folder_with_no_matching_store_names_every_refusal(self):
+        store = ProfileStore.inspect(self.store_path)
+        folder = self.tmp / "stores_foreign"
+        folder.mkdir()
+        write_store(folder / "other.json", dataclasses.replace(store.fingerprint, driver_version="other"),
+                    store.records(), {})
+        _, _, manifest = self.run_policy("folder_foreign", 400.0, self.policy(400.0, profile_path=str(folder)))
+        self.assertEqual(manifest["status"], "invalid")
+        self.assertIn("no store in this folder", manifest["quality"]["profile_state"])
+        self.assertIn("different device", manifest["quality"]["profile_state"])
+
     def test_missing_profile_file_is_a_loud_fallback_not_a_crash(self):
         _, _, manifest = self.run_policy("missing", 400.0, self.policy(400.0, profile_path=str(self.tmp / "nope.json")))
         self.assertEqual(manifest["status"], "invalid")

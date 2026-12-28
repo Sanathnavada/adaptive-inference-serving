@@ -80,7 +80,7 @@ def calibrate_pace(suite: SuiteConfig, scenario_path: str, out_dir: str | Path, 
     runs = []
     for seed in seeds:
         run_dir = out / f"calibration__{reference}__s{seed}"
-        _execute(cfg, scenario, registry, seed, run_dir, PolicyConfig(reference), solo, getattr(suite, "live", False))
+        _execute(cfg, scenario, registry, seed, run_dir, PolicyConfig(reference), solo, suite.live)
         manifest = json.loads((run_dir / "manifest.json").read_text())
         summary = json.loads((run_dir / "summary.json").read_text())
         bg = summary["classes"].get("background")
@@ -117,7 +117,7 @@ def run_suite(suite: SuiteConfig, out_dir: str | Path, solo=None) -> list[dict]:
             retried: list[str] = []
             for attempt in range(suite.max_retries + 1):
                 try:
-                    _execute(cfg, scenario, registry, spec.seed, run_dir, spec.policy, solo, getattr(suite, "live", False))
+                    _execute(cfg, scenario, registry, spec.seed, run_dir, spec.policy, solo, suite.live)
                     manifest = json.loads((run_dir / "manifest.json").read_text())
                     entry["status"] = manifest["status"]
                 except Exception as exc:  # noqa: BLE001 - one broken run must not hide the others

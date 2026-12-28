@@ -107,8 +107,9 @@ def suite_report(suite_dir: str | Path) -> str:
                 c, b = s["classes"].get("critical"), s["classes"].get("background")
                 if c and c["miss_rate"] is not None:
                     miss.append(100 * c["miss_rate"])
-                    p50.append(c["latency_ms"]["p50"])
-                    p95.append(c["latency_ms"]["p95"])
+                    if c["latency_ms"]["p50"] is not None:  # a run in which nothing succeeded has no latencies
+                        p50.append(c["latency_ms"]["p50"])
+                        p95.append(c["latency_ms"]["p95"])
                 if b:
                     bg.append(b["samples_per_s_in_window"])
                 unf.append(s["classes"]["all"]["unfinished"])

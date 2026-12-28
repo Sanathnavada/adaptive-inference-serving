@@ -80,5 +80,6 @@ with an ungated background only; it was not combined with the gate.
 
 One scenario separates policies, with five held-out seeds and one critical model; a heavier or burstier mix could rank differently. The critical-only floor was measured on streams mode only.
 MPS client limit was the daemon default except in the share-limit runs above. The interference policy is not run on two
-cards because the profile store is bound to one card (P6.6 gap, `implementation_plan.md`). Placement comparison (E5 in `p6_host_plan.md`) was not run: every placement fits in 24 GB and the busy
+cards: it took one cost model and the service required one card fingerprint, although a profile per card had been recorded
+on the host (P6.6 gap, since fixed in code, see `implementation_plan.md`). Placement comparison (E5 in `p6_host_plan.md`) was not run: every placement fits in 24 GB and the busy
 phase needs both cards, so replication is the only placement that serves it; the planner is unit-tested only. The adaptive controller was not tuned for these cards. Nsight Compute did not run on this driver.

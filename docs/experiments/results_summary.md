@@ -36,4 +36,4 @@ Critical miss percent is the share of deadline-bearing critical requests that fi
 - Two devices, three models with random seeded weights (performance only), five held-out seeds per comparison, medians of five blocks without significance tests.
 - Smooth or simply phased open-loop traffic and a closed-loop background; real traffic is burstier.
 - The laptop reports no clocks or throttling under WSL2; the 3090 host ran a different torch build (cu126) than the laptop (cu130).
-- Not run: the interference policy on two cards (profile store is per card), the placement comparison, CUDA graphs, Nsight Compute, a Triton baseline, and a frozen final campaign on a second rental.
+- Not run: the interference policy on two cards (it took a single profile then; per-card profiles are built since, tested on fake workers only), the placement comparison, CUDA graphs, Nsight Compute, a Triton baseline, and a frozen final campaign on a second rental.

@@ -60,6 +60,6 @@ Priority, MPS and a background batch bound only matter when the background is un
 
 ## Status, scope and limits
 
-P0 to P6 are done and tested; P7 (a frozen final campaign on rented hardware) is not run. Open on the roadmap: the interference policy on two cards, the placement comparison, CUDA graphs, Nsight Compute and a Triton baseline.
+P0 to P6 are done and tested; P7 (a frozen final campaign on rented hardware) is not run. Open on the roadmap: the interference policy on two real cards (per-card profiles are built), the placement comparison, CUDA graphs, Nsight Compute and a Triton baseline. A one-card session script for a rented A100 or H100 is ready (`docs/experiments/p7_a100_plan.md`).
 Not goals: LLM decoding, tensor or pipeline parallelism, multi-node, training, public serving. Results are evidence about the measured devices and workloads only; `serve` is loopback-only and has no authentication.
 `tests/gpu` needs a real GPU and is never run during a timed benchmark. Raw run directories are not in the repository (`runs/` is ignored); `gpulab pack` archives them with checksums.

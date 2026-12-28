@@ -14,6 +14,7 @@ window and admits (and caps) background batches only while `rate * window` stays
 `estimates.queue_exposure`). Until the rate is known it applies the worst-case rule and journals that."""
 
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from gpulab.profile.keys import Estimate, Missing
@@ -46,8 +47,8 @@ class InterferencePolicy(Uncontrolled):
             raise ValueError(f"arrival_window_ns must be positive, got {arrival_window_ns}")
         self._protected, self._when_exposed, self._floor_ns = protected, when_exposed, floor_ns
         self._miss_budget, self._window_ns = miss_budget, arrival_window_ns
-        self._cost: CostModel | None = None
-        self._cap_cache: dict[tuple[str, int | None], tuple[int | None, str]] = {}
+        self._costs: dict[str, CostModel] = {}  # by device uuid: a profile describes one card
+        self._cap_cache: dict[tuple[str, str, int | None], tuple[int | None, str]] = {}
         self._arrivals: deque[int] = deque()  # critical arrivals inside the window; bounded by the window
         self._first_arrival_ns: int | None = None
         self._now_ns = 0
@@ -75,20 +76,31 @@ class InterferencePolicy(Uncontrolled):
         span_ns = min(self._window_ns, now_ns - self._first_arrival_ns)
         return len(self._arrivals) * 1e9 / span_ns if span_ns > 0 else None
 
-    def bind_cost_model(self, cost: CostModel | None, state: str) -> None:
-        """`state` says why there is (or is not) a cost model, e.g. "loaded:<hash>" or "fallback:<reason>"."""
-        self._cost, self.profile_state = cost, state
+    def bind_cost_models(self, costs: Mapping[str, CostModel], state: str) -> None:
+        """One cost model per device uuid. A device without one follows the strict gate rule. `state` says why
+        models are (or are not) present, e.g. "loaded:<hash>" or "fallback:<reason>"."""
+        self._costs, self.profile_state = dict(costs), state
         self._cap_cache.clear()
 
     # ---- background batch quantum ----
     def batch_cap(self, model_id: str, traffic_class: str) -> tuple[int | None, str] | None:
-        if traffic_class != "background" or self._cost is None or model_id == self._protected.model_id:
+        if traffic_class != "background" or not self._costs or model_id == self._protected.model_id:
             return None
         rate = self.arrival_rate_per_s(self._now_ns) if self._miss_budget is not None else None
-        key = (model_id, None if rate is None else round(rate))
-        if key not in self._cap_cache:
-            self._cap_cache[key] = largest_feasible_size(self._cost, self._protected, model_id, rate, self._miss_budget)
-        return self._cap_cache[key]
+        rate_key = None if rate is None else round(rate)
+        caps = []
+        for uuid, cost in self._costs.items():
+            key = (uuid, model_id, rate_key)
+            if key not in self._cap_cache:
+                self._cap_cache[key] = largest_feasible_size(cost, self._protected, model_id, rate, self._miss_budget)
+            caps.append(self._cap_cache[key])
+        # A batch is formed before a device is chosen, so it must be safe on every profiled device it may land on:
+        # the smallest per-device cap applies. Admission still checks each device with its own profile.
+        sized = [c for c in caps if c[0] is not None]
+        if not sized:
+            return caps[0]
+        cap, reason = min(sized, key=lambda c: c[0])
+        return (cap, reason) if len(caps) == 1 else (cap, f"{reason}|min_over_{len(caps)}_devices")
 
     # ---- dispatch ----
     def choose(self, snap: Snapshot, proposals: list[Proposal]) -> Action | Defer:
@@ -119,7 +131,7 @@ class InterferencePolicy(Uncontrolled):
         running = [s for s in d.slots if s.busy and s.traffic_class == "critical"]
         waiting = [c for c in waiting_critical if c.model_id in d.ready_models]
         present = bool(running or waiting)
-        cost = self._cost
+        cost = self._costs.get(d.uuid)
         if cost is None:
             return Admission(not present, f"no_profile({self.profile_state}):strict_gate_rule")
         now = snap.now_ns
@@ -141,7 +153,7 @@ class InterferencePolicy(Uncontrolled):
             deadline = c.earliest_deadline_ns if c.earliest_deadline_ns is not None else now + self._protected.deadline_ns
             if now + e.p95_ns + e.overhead_ns > deadline - margin:
                 return Admission(False, f"critical_waiting_would_miss:{e.record_id}")
-        queue = self._queue_check(now, p)
+        queue = self._queue_check(now, p, cost)
         if queue is not None and not queue.admit:
             # with critical work present the batch is held; with none, `when_exposed` decides (as for the worst-case
             # rule), so background cannot starve when no profiled size fits the budget
@@ -156,15 +168,15 @@ class InterferencePolicy(Uncontrolled):
         reason = f"idle_exposed:{harm.state}:{harm.reason}"
         return Admission(self._when_exposed == "admit", reason)
 
-    def _queue_check(self, now_ns: int, p: Proposal) -> Admission | None:
+    def _queue_check(self, now_ns: int, p: Proposal, cost: CostModel) -> Admission | None:
         """None when the queue-aware rule is off or the rate is not yet known (the worst-case rule then decides and
         the decision says so); otherwise admit only while the predicted queueing exposure stays within budget."""
-        if self._miss_budget is None or self._cost is None:
+        if self._miss_budget is None:
             return None
         rate = self.arrival_rate_per_s(now_ns)
         if rate is None:
             return Admission(True, "rate_unknown:worst_case_rule")
-        e = queue_exposure(self._cost, self._protected, p.model_id, p.total_samples, rate, self._miss_budget)
+        e = queue_exposure(cost, self._protected, p.model_id, p.total_samples, rate, self._miss_budget)
         if e.state == "ok":
             return Admission(True, f"queue_ok:{e.expected_misses:.3f}<={self._miss_budget}:rate={rate:.1f}/s")
         if e.state == "unknown":
