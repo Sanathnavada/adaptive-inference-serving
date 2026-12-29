@@ -3,11 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.clocks import FakeClock
-from gpulab.config import (ConfigError, RunConfig, ScenarioConfig, build, fingerprint, load_run_config, load_scenario,
+from adaptive_inference_serving.clocks import FakeClock
+from adaptive_inference_serving.config import (ConfigError, RunConfig, ScenarioConfig, build, fingerprint, load_run_config, load_scenario,
                            load_suite, validate_run_config, validate_scenario)
-from gpulab.runtime.models import ModelRegistry
-from gpulab.types import InputSpec
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.types import InputSpec
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN_MIN = {"schema_version": 1, "execution_kind": "cpu_fake", "mode": "serial", "model_registry": "m.toml",
@@ -80,7 +80,7 @@ class ConfigTest(unittest.TestCase):
         import os
         from unittest import mock
 
-        from gpulab.runtime.worker import WorkerProcessSpec, apply_mps_share
+        from adaptive_inference_serving.runtime.worker import WorkerProcessSpec, apply_mps_share
         spec = WorkerProcessSpec(0, [], {}, (0,), mps_thread_percentage=30)
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("CUDA_MPS_ACTIVE_THREAD_PERCENTAGE", None)
@@ -153,7 +153,7 @@ name = "interference"
                 load_suite(path)
 
     def test_gamma_arrivals_need_a_positive_cv_and_other_distributions_reject_one(self):
-        from gpulab.config import TrafficConfig
+        from adaptive_inference_serving.config import TrafficConfig
         crit = TrafficConfig("m", "critical", "gamma", 10.0, 1, 50.0)
         validate_scenario(ScenarioConfig("s", 10.0, [dataclasses.replace(crit, cv=2.0)]))
         for bad, why in ((dataclasses.replace(crit, cv=0.0), "cv must be > 0"),

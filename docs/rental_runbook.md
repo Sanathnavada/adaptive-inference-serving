@@ -28,12 +28,12 @@ Measured on the laptop unless marked. "Estimate" means reasoned from the laptop,
 | CPU | 8 vCPUs recommended, 4 minimum | one scheduler thread, a load generator and the HTTP and journal threads in the controller, plus one worker process per card in streams mode and three per card in contexts mode (six on two cards); a starved generator trips the generator-lag quality gate and the run is rejected |
 | RAM | 16 GB recommended, 8 GB minimum (estimate; the host RAM per worker process is measured in `docs/experiments/` once the laptop measurement runs) | each worker process holds its own torch and CUDA host memory |
 | Disk | 30 GB free is enough, 50 GB comfortable | torch and its CUDA libraries are about 4.5 GB installed (1.2 GB torch plus 3.2 GB NVIDIA libraries) and about 3 GB to download; each run directory is about 2 to 3 MB, so a reduced campaign is well under 1 GB and the full 500 or so runs about 1.5 GB; Nsight reports are 0.1 to 1 GB each if taken; a Triton container image would add about 20 GB and is not in the reduced plan |
-| Network | outbound HTTPS to the PyTorch wheel index and a git or file copy of the repo; SSH in. No inbound ports | the HTTP API binds to loopback only; results leave the host as one `gpulab pack` archive |
+| Network | outbound HTTPS to the PyTorch wheel index and a git or file copy of the repo; SSH in. No inbound ports | the HTTP API binds to loopback only; results leave the host as one `adaptive-inference-serving pack` archive |
 | Access | SSH with sudo or root (or a privileged container) | the MPS daemon and Nsight Compute counters need it; without it those two experiments are recorded as not run |
 | Persistence | the host can be stopped with its disk kept; otherwise budget about 20 minutes of billed setup per start | the install is the expensive part, runs are not |
 | Software | `git`, `uv`, `nvidia-smi`, `tmux` or `nohup` so a dropped SSH session does not kill a run; `nsys` and `ncu` are optional | long suites run for tens of minutes |
 
-How it runs on the host: one command, `gpulab matrix --suite ...`, runs its timed runs one after another, because a timed
+How it runs on the host: one command, `adaptive-inference-serving matrix --suite ...`, runs its timed runs one after another, because a timed
 run needs the machine to itself. Each run starts the controller and the worker processes, runs a fixed window with
 burn-in before it, drains, writes its run directory and exits. Two cards are used by one run together (routing and
 placement experiments) or by two profiling runs that are not compared with each other. Nothing needs to stay up between
@@ -82,7 +82,7 @@ confirm for any provider from the web, so prove them on the host:
    without counters, so Nsight Systems alone is the fallback and P6.4 then records that Nsight Compute was unavailable.
 3. `python3 --version` is 3.12 or `uv` can fetch it, and the PyTorch wheel index is reachable.
 4. The host lets you stop it and keeps the disk, or you accept a re-setup of about 20 minutes.
-5. Run `.venv/bin/gpulab doctor` and `tests/gpu/test_dual.py`; if either fails for an
+5. Run `.venv/bin/adaptive-inference-serving doctor` and `tests/gpu/test_dual.py`; if either fails for an
    environment reason, stop the host and try another before spending more.
 
 Shared marketplaces can add noise from neighbours on the same machine, so each timed block records clocks and
@@ -111,27 +111,27 @@ experiments.
 ## 3. Steps on the host
 
 ```bash
-git clone <repo> && cd CoServe && uv venv --python 3.12 && uv pip install -e ".[gpu]"
+git clone <repo> && cd adaptive-inference-serving && uv venv --python 3.12 && uv pip install -e ".[gpu]"
 nvidia-smi -L && nvidia-smi topo -m          # copy each GPU's UUID into configs/dual.toml expected_uuid
-.venv/bin/gpulab doctor --out runs/doctor.json
+.venv/bin/adaptive-inference-serving doctor --out runs/doctor.json
 .venv/bin/python -m unittest discover -s tests/gpu -p "test_dual.py" -v   # must run, not skip
 .venv/bin/python -m unittest discover -s tests/unit && .venv/bin/python -m unittest discover -s tests/integration
 ```
 
 Profile each GPU alone first (`CUDA_VISIBLE_DEVICES=<i>` with one device in the config; this routing is untested here and
-the `expected_uuid` check is what proves which card ran; `gpulab profile --profile ... --out ...`), then compare the two stores before treating them as one pool. The placement planner
-(`src/gpulab/serving/placement.py`) takes the measured footprints and these profiles. Do not change a policy after the
+the `expected_uuid` check is what proves which card ran; `adaptive-inference-serving profile --profile ... --out ...`), then compare the two stores before treating them as one pool. The placement planner
+(`src/adaptive_inference_serving/serving/placement.py`) takes the measured footprints and these profiles. Do not change a policy after the
 calibration seeds are chosen: held-out seeds 15000 and above stay untouched until the protocol is frozen.
 
 Before stopping the host, pack and check what you need:
 
 ```bash
-.venv/bin/gpulab pack runs/ docs/experiments/ --out results.tar.gz
+.venv/bin/adaptive-inference-serving pack runs/ docs/experiments/ --out results.tar.gz
 sha256sum results.tar.gz        # copy the line off the host
 ```
 
-Copy the archive and the Nsight raw files off, then `gpulab unpack results.tar.gz --out restored` on the laptop (it
-refuses a bad checksum, a link or a path escape) and `gpulab validate` a few runs from it.
+Copy the archive and the Nsight raw files off, then `adaptive-inference-serving unpack results.tar.gz --out restored` on the laptop (it
+refuses a bad checksum, a link or a path escape) and `adaptive-inference-serving validate` a few runs from it.
 
 ### Guards against silent failures
 
@@ -140,9 +140,9 @@ classes met so far and the check that now catches each one without anyone readin
 
 - **A run that served nothing.** `run_live` marks a run `invalid` when requests were offered and none succeeded
   (every request rejected is the typical cause, for example a payload over `max_request_bytes`).
-- **A campaign that does not match its plan.** `gpulab profile` ends with `check_campaign` and exits non-zero, printing
+- **A campaign that does not match its plan.** `adaptive-inference-serving profile` ends with `check_campaign` and exits non-zero, printing
   one `PROBLEM:` line per planned run that is missing or not complete, per run that did not serve every offered
-  request, and per planned cell absent from the store. `gpulab profile --check-only` repeats the check on a finished
+  request, and per planned cell absent from the store. `adaptive-inference-serving profile --check-only` repeats the check on a finished
   campaign and builds nothing.
 - **A stage that failed while the next one starts.** The host guard (`~/archives/gpulab/tools/host_guard.py`, tmux
   session `guard`) runs the check when a stage ends, appends to `/root/out/alerts.log`, and stops the pipeline session.
@@ -161,5 +161,5 @@ next stage can run that long; none of this proves a measurement is right, only t
 
 Clocks, temperature and throttle reasons are unavailable under WSL2; on native Linux the 1 Hz telemetry sampler
 (`observe/telemetry.py`, via `nvidia-smi`) records them next to the latency, and a run the drift gate flags is re-run. Whether streams, contexts or MPS wins is a property of the device, so
-`gpulab select-mode` is run again on the host and nothing from the laptop ranking is assumed. The "simple small cap wins"
+`adaptive-inference-serving select-mode` is run again on the host and nothing from the laptop ranking is assumed. The "simple small cap wins"
 result of P4 and P5 is a laptop result and is retested, not carried over.

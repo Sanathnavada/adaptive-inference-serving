@@ -19,8 +19,8 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
-from gpulab.config import load_scenario
-from gpulab.observe.derive import derive_run, load_events
+from adaptive_inference_serving.config import load_scenario
+from adaptive_inference_serving.observe.derive import derive_run, load_events
 
 NS = 1_000_000_000
 NAME = re.compile(r"^(?P<scenario>.+?)__(?P<label>.+?)__rep(?P<rep>\d+)$")

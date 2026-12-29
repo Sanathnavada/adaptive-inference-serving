@@ -6,12 +6,12 @@ from pathlib import Path
 
 import uvicorn
 
-from gpulab.bench.clients import HttpClient
-from gpulab.bench.trace import Arrival
-from gpulab.config import load_run_config
-from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.api import create_app
-from gpulab.serving.policies import PolicyConfig
+from adaptive_inference_serving.bench.clients import HttpClient
+from adaptive_inference_serving.bench.trace import Arrival
+from adaptive_inference_serving.config import load_run_config
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.serving.api import create_app
+from adaptive_inference_serving.serving.policies import PolicyConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 

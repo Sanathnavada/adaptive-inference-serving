@@ -6,7 +6,7 @@ forward per iteration). Gating, as in the historical code, reads arrived and com
 critical process in shared memory. An arrival publisher thread records when each arrival was really published, so
 publication lag is measured instead of assumed.
 
-Output is a normal run directory (events, workload, summary, manifest), so `gpulab validate` and the report tools
+Output is a normal run directory (events, workload, summary, manifest), so `adaptive-inference-serving validate` and the report tools
 work on it. Background iterations are closed loop and have no offer, so they are written to background.json and
 counted in samples/s, not as requests. This is a reproduction and comparison harness, not the serving runtime.
 
@@ -30,8 +30,8 @@ KEEPALIVE_LEAD_NS = 250_000_000
 def _load(registry_path: str, model_id: str, samples: int):
     import torch
 
-    from gpulab.runtime.models import ModelRegistry
-    from gpulab.runtime.torch_backend import DTYPES, build_module
+    from adaptive_inference_serving.runtime.models import ModelRegistry
+    from adaptive_inference_serving.runtime.torch_backend import DTYPES, build_module
 
     spec = ModelRegistry.load(registry_path).get_spec(model_id)
     model = build_module(spec).cuda()
@@ -125,13 +125,13 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
-    from gpulab.bench.accounting import NS, Window, summarize
-    from gpulab.bench.trace import generate_trace, write_trace
-    from gpulab.config import fingerprint, load_run_config, load_scenario, to_plain
-    from gpulab.observe.derive import derive_run, load_events
-    from gpulab.observe.journal import Journal
-    from gpulab.observe.manifest import ManifestWriter
-    from gpulab.observe.telemetry import TelemetrySampler
+    from adaptive_inference_serving.bench.accounting import NS, Window, summarize
+    from adaptive_inference_serving.bench.trace import generate_trace, write_trace
+    from adaptive_inference_serving.config import fingerprint, load_run_config, load_scenario, to_plain
+    from adaptive_inference_serving.observe.derive import derive_run, load_events
+    from adaptive_inference_serving.observe.journal import Journal
+    from adaptive_inference_serving.observe.manifest import ManifestWriter
+    from adaptive_inference_serving.observe.telemetry import TelemetrySampler
 
     cfg, full = load_run_config(a.config), load_scenario(a.scenario)
     crit = [t for t in full.traffic if t.traffic_class == "critical"]
@@ -143,7 +143,7 @@ def main() -> int:
     if a.legacy_seed is not None:  # same arrival times as the archived protect.py, for like-for-like comparison
         import random
 
-        from gpulab.bench.trace import Arrival
+        from adaptive_inference_serving.bench.trace import Arrival
 
         rng, t, offs = random.Random(a.legacy_seed), 0.0, []
         while (t := t + rng.expovariate(crit[0].rate_per_s)) < full.duration_s:

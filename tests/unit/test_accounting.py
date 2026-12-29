@@ -1,8 +1,8 @@
 import unittest
 
-from gpulab.bench.accounting import NS, Window, quantile, service_drift, summarize
-from gpulab.observe.derive import DerivedRun, RequestRow
-from gpulab.types import RequestState as S
+from adaptive_inference_serving.bench.accounting import NS, Window, quantile, service_drift, summarize
+from adaptive_inference_serving.observe.derive import DerivedRun, RequestRow
+from adaptive_inference_serving.types import RequestState as S
 
 MS = 1_000_000
 W = Window(0, 10 * NS, 12 * NS)

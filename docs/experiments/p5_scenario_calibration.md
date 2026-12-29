@@ -50,6 +50,6 @@ only. The tails below 1% are estimated from a few hundred to a few thousand requ
 approximate. On another device the sweep is rerun, not reused:
 
 ```bash
-.venv/bin/gpulab matrix --suite configs/suites/p5_floor_streams.toml --out <out>/p5_floor_streams
+.venv/bin/adaptive-inference-serving matrix --suite configs/suites/p5_floor_streams.toml --out <out>/p5_floor_streams
 .venv/bin/python scripts/reports/p5_floor_report.py <out>
 ```

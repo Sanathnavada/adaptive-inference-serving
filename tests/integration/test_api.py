@@ -10,11 +10,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from gpulab.config import ConfigError, ServerConfig, load_run_config
-from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
-from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.api import create_app
-from gpulab.serving.policies import PolicyConfig
+from adaptive_inference_serving.config import ConfigError, ServerConfig, load_run_config
+from adaptive_inference_serving.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.serving.api import create_app
+from adaptive_inference_serving.serving.policies import PolicyConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 REG = ModelRegistry.load(ROOT / "configs/models.toml")
@@ -226,7 +226,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(c.get("/health").status_code, 200)
 
     def test_non_loopback_bind_is_refused_by_config(self):
-        from gpulab.config import validate_run_config
+        from adaptive_inference_serving.config import validate_run_config
 
         cfg = dataclasses.replace(load_run_config(ROOT / "configs/fake.toml"), server=ServerConfig(host="0.0.0.0"))
         with self.assertRaises(ConfigError):

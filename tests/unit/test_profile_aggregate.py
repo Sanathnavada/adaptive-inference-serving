@@ -1,7 +1,7 @@
 import unittest
 
-from gpulab.profile.aggregate import CO_RUN_OVERLAP, _condition, _overlap, build_records
-from gpulab.profile.keys import BatchObservation, ProfileKey
+from adaptive_inference_serving.profile.aggregate import CO_RUN_OVERLAP, _condition, _overlap, build_records
+from adaptive_inference_serving.profile.keys import BatchObservation, ProfileKey
 
 MS = 1_000_000
 

@@ -153,8 +153,8 @@ class Session:
         self.args = args
         self.out = Path(args.out).expanduser()
         self.out.mkdir(parents=True, exist_ok=False)  # a session never reuses a directory
-        installed = Path(sys.executable).parent / "gpulab"
-        self.gpulab = [str(installed)] if installed.exists() else [sys.executable, "-m", "gpulab.cli"]
+        installed = Path(sys.executable).parent / "adaptive-inference-serving"
+        self.cli = [str(installed)] if installed.exists() else [sys.executable, "-m", "adaptive_inference_serving.cli"]
         self.started = time.monotonic()
 
     def log(self, text: str) -> None:
@@ -176,7 +176,7 @@ class Session:
         self.log(f"{stage}: done")
 
     def matrix(self, stage: str, suite_path: Path, root: Path, need_background: bool) -> None:
-        self.run(stage, self.gpulab + ["matrix", "--suite", str(suite_path), "--out", str(root)], f"{stage}.log")
+        self.run(stage, self.cli + ["matrix", "--suite", str(suite_path), "--out", str(root)], f"{stage}.log")
         self.assert_served(stage, root, need_background)
 
     def assert_served(self, stage: str, root: Path, need_background: bool) -> None:
@@ -286,11 +286,11 @@ def main() -> int:
     prof_cfg = s.out / "profile.toml"
     prof_cfg.write_text(profile_text("a100_scenario", args.critical, args.critical_samples, args.background, ladder,
                                      prof_modes, prof_repeats, prof_window, settle_s))
-    s.run("profile", s.gpulab + ["profile", "--profile", str(prof_cfg), "--out", str(s.out / "profile")], "profile.log")
+    s.run("profile", s.cli + ["profile", "--profile", str(prof_cfg), "--out", str(s.out / "profile")], "profile.log")
     store_path = s.out / "profile" / "profile.json"
 
-    from gpulab.profile.store import ProfileStore
-    from gpulab.profile.keys import Missing
+    from adaptive_inference_serving.profile.store import ProfileStore
+    from adaptive_inference_serving.profile.keys import Missing
     from p5_3_report import load
     store = ProfileStore.inspect(store_path)
 

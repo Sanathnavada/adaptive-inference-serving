@@ -3,10 +3,10 @@ import unittest
 
 from test_scheduling import MS, Harness, REG, ROOT
 
-from gpulab.config import ConfigError, StagingConfig, load_run_config, validate_run_config
-from gpulab.runtime.fake_worker import FakeBackend, FakeModelCost, FakeWorkerSpec
-from gpulab.runtime.stages import StagingSpec
-from gpulab.types import Batch, InputSpec, Request, SlotKey, TrafficClass
+from adaptive_inference_serving.config import ConfigError, StagingConfig, load_run_config, validate_run_config
+from adaptive_inference_serving.runtime.fake_worker import FakeBackend, FakeModelCost, FakeWorkerSpec
+from adaptive_inference_serving.runtime.stages import StagingSpec
+from adaptive_inference_serving.types import Batch, InputSpec, Request, SlotKey, TrafficClass
 
 
 class HoldSignalTest(unittest.TestCase):
@@ -56,7 +56,7 @@ class HoldSignalTest(unittest.TestCase):
         self.assertEqual(h.holds, [("gpuA", True)])
 
     def test_every_hold_change_is_journaled(self):
-        from gpulab.observe.journal import Journal  # noqa: F401  (documents the sink the scheduler writes to)
+        from adaptive_inference_serving.observe.journal import Journal  # noqa: F401  (documents the sink the scheduler writes to)
 
         class Sink:
             def __init__(self):

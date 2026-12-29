@@ -3,10 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.bench.producer import ArrivalProducer
-from gpulab.bench.trace import NS, generate_trace, read_trace, trace_hash, write_trace
-from gpulab.clocks import RealClock
-from gpulab.config import ScenarioConfig, TrafficConfig
+from adaptive_inference_serving.bench.producer import ArrivalProducer
+from adaptive_inference_serving.bench.trace import NS, generate_trace, read_trace, trace_hash, write_trace
+from adaptive_inference_serving.clocks import RealClock
+from adaptive_inference_serving.config import ScenarioConfig, TrafficConfig
 
 
 def scenario(**over):

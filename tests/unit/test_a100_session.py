@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.config import load_scenario, load_suite
+from adaptive_inference_serving.config import load_scenario, load_suite
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("a100_session", ROOT / "scripts/campaigns/a100_session.py")

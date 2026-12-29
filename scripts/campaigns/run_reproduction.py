@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PY, CLI = str(ROOT / ".venv/bin/python"), str(ROOT / ".venv/bin/gpulab")
+PY, CLI = str(ROOT / ".venv/bin/python"), str(ROOT / ".venv/bin/adaptive-inference-serving")
 CONFIG = "configs/local_resident.toml"  # the historical boundary: input already on the device
 SC_MIX, SC_CRIT = "configs/scenarios/historical_closed_15.toml", "configs/scenarios/historical_critical_only.toml"
 CONDITIONS = {

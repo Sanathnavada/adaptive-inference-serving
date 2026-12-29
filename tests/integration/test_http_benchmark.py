@@ -5,13 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.bench.live import run_live
-from gpulab.config import load_run_config, load_scenario
-from gpulab.observe.derive import derive_run, load_events
-from gpulab.observe.validate import validate_run
-from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
-from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.policies import PolicyConfig
+from adaptive_inference_serving.bench.live import run_live
+from adaptive_inference_serving.config import load_run_config, load_scenario
+from adaptive_inference_serving.observe.derive import derive_run, load_events
+from adaptive_inference_serving.observe.validate import validate_run
+from adaptive_inference_serving.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.serving.policies import PolicyConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIO = """
@@ -80,7 +80,7 @@ class HttpBenchmarkTest(unittest.TestCase):
     def test_closed_loop_streams_cannot_use_http(self):
         scenario = dataclasses.replace(self.scenario, traffic=[
             dataclasses.replace(self.scenario.traffic[1], closed_loop=True)])
-        from gpulab.errors import ConfigError
+        from adaptive_inference_serving.errors import ConfigError
         with self.assertRaisesRegex(ConfigError, "closed-loop"):
             run_live(self.cfg, scenario, self.registry, 1, self.tmp / "x", PolicyConfig("uncontrolled"), ingress="http")
 

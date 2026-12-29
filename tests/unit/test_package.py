@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.errors import ValidationError
-from gpulab.observe.package import CHECKSUM_FILE, pack, unpack, verify
+from adaptive_inference_serving.errors import ValidationError
+from adaptive_inference_serving.observe.package import CHECKSUM_FILE, pack, unpack, verify
 
 
 class PackageTest(unittest.TestCase):

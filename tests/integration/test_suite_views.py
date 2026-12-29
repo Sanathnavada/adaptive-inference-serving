@@ -8,15 +8,15 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from gpulab.bench.matrix import calibrate_pace, run_suite
-from gpulab.bench.report import pace_matching, suite_csv, suite_report
-from gpulab.bench.run import run_fake
-from gpulab.cli import main
-from gpulab.config import load_run_config, load_scenario, load_suite
-from gpulab.errors import ConfigError
-from gpulab.observe.derive import export_views, load_events
-from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.policies import PolicyConfig
+from adaptive_inference_serving.bench.matrix import calibrate_pace, run_suite
+from adaptive_inference_serving.bench.report import pace_matching, suite_csv, suite_report
+from adaptive_inference_serving.bench.run import run_fake
+from adaptive_inference_serving.cli import main
+from adaptive_inference_serving.config import load_run_config, load_scenario, load_suite
+from adaptive_inference_serving.errors import ConfigError
+from adaptive_inference_serving.observe.derive import export_views, load_events
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.serving.policies import PolicyConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -127,7 +127,7 @@ class RetryTest(unittest.TestCase):
         return execute
 
     def run_with(self, outcomes):
-        import gpulab.bench.matrix as matrix
+        import adaptive_inference_serving.bench.matrix as matrix
         with mock.patch.object(matrix, "_execute", self.fake_execute(outcomes)), \
                 mock.patch.object(matrix.time, "time", side_effect=itertools.count(1000)):
             return run_suite(self.suite, self.tmp / "s")[0]
@@ -155,7 +155,7 @@ class RetryTest(unittest.TestCase):
         self.assertEqual((entry["status"], self.calls), ("invalid", 1))
 
     def test_retry_bound_is_validated(self):
-        from gpulab.config import load_suite as load
+        from adaptive_inference_serving.config import load_suite as load
         bad = self.tmp / "bad.toml"
         text = (ROOT / "configs/suites/fake_smoke.toml").read_text()
         bad.write_text(text + "\nmax_retries = 9\n" if "[[policies]]" not in text else text.replace("[[policies]]", "max_retries = 9\n\n[[policies]]", 1))

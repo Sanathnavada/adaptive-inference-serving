@@ -1,6 +1,6 @@
 """P5.4 comparison of staged background execution against the plain strict gate, from raw run directories.
 
-Reads the suite folders written by `gpulab matrix` for configs/suites/p5_4_eval_*.toml (the folder name ends in
+Reads the suite folders written by `adaptive-inference-serving matrix` for configs/suites/p5_4_eval_*.toml (the folder name ends in
 _unstaged, _staged or _floor) and applies the rules fixed in docs/experiments/p5_4_design.md before the runs:
 for each cap, staged against unstaged on the same seeds, classified as helps, trades, no effect, hurts or mixed.
 Usage: p5_4_report.py ROOT   (ROOT holds the six suite folders)

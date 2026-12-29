@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from gpulab.observe.validate import validate_run
+from adaptive_inference_serving.observe.validate import validate_run
 
 ROOT = Path(__file__).resolve().parents[2]
 LONG_SCENARIO = """
@@ -70,7 +70,7 @@ class SignalShutdownTest(unittest.TestCase):
             proc.communicate()
 
     def start(self, *extra: str) -> subprocess.Popen:
-        proc = subprocess.Popen([sys.executable, "-m", "gpulab.cli", "run", "--config", str(ROOT / "configs/fake.toml"),
+        proc = subprocess.Popen([sys.executable, "-m", "adaptive_inference_serving.cli", "run", "--config", str(ROOT / "configs/fake.toml"),
                                  "--scenario", str(self.tmp / "long.toml"), "--policy", "static_gate", "--live",
                                  "--out", str(self.tmp / "run"), *extra], cwd=ROOT,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -137,7 +137,7 @@ class SignalShutdownTest(unittest.TestCase):
 class ServeShutdownTest(unittest.TestCase):
     def test_sigterm_stops_the_server_and_finalizes_its_manifest(self):
         tmp = Path(tempfile.mkdtemp())
-        proc = subprocess.Popen([sys.executable, "-m", "gpulab.cli", "serve", "--config", str(ROOT / "configs/fake.toml"),
+        proc = subprocess.Popen([sys.executable, "-m", "adaptive_inference_serving.cli", "serve", "--config", str(ROOT / "configs/fake.toml"),
                                  "--out", str(tmp / "serve")], cwd=ROOT, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: (proc.poll() is None and proc.kill(), proc.communicate()))

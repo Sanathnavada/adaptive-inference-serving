@@ -5,13 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.bench.live import run_live
-from gpulab.config import DeviceConfig, StagingConfig, TrafficConfig, load_run_config, load_scenario
-from gpulab.errors import ConfigError, GpuLabError
-from gpulab.observe.validate import validate_run
-from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
-from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.policies import PolicyConfig, SoloCosts
+from adaptive_inference_serving.bench.live import run_live
+from adaptive_inference_serving.config import DeviceConfig, StagingConfig, TrafficConfig, load_run_config, load_scenario
+from adaptive_inference_serving.errors import ConfigError, ServingError
+from adaptive_inference_serving.observe.validate import validate_run
+from adaptive_inference_serving.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.serving.policies import PolicyConfig, SoloCosts
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -83,7 +83,7 @@ class LiveFakeTest(unittest.TestCase):
 
     def test_a_device_that_resolves_to_the_wrong_gpu_stops_the_run_before_any_request(self):
         cfg = self.with_uuids(["fake-gpu-1", None])  # device index 0 will report fake-gpu-0
-        with self.assertRaisesRegex(GpuLabError, "device_mismatch"):
+        with self.assertRaisesRegex(ServingError, "device_mismatch"):
             run_live(cfg, self.sc, self.reg, 1, self.tmp / "bad", PolicyConfig("uncontrolled"))
 
     def test_matching_expected_uuids_run_normally_and_the_run_records_both_devices(self):
@@ -95,7 +95,7 @@ class LiveFakeTest(unittest.TestCase):
         self.assertEqual(len(manifest["devices"]), 2)
 
     def test_two_devices_expecting_the_same_gpu_is_a_config_error(self):
-        from gpulab.config import validate_run_config
+        from adaptive_inference_serving.config import validate_run_config
         with self.assertRaisesRegex(ConfigError, "same expected_uuid"):
             validate_run_config(self.with_uuids(["fake-gpu-0", "fake-gpu-0"]))
 
@@ -127,7 +127,7 @@ class LiveFakeTest(unittest.TestCase):
         self.assertTrue(all(d["mode"] == "contexts" for d in devices.values()))
 
     def test_stream_priority_reaches_the_worker_in_streams_mode_only(self):
-        from gpulab.config import StreamPriorityConfig
+        from adaptive_inference_serving.config import StreamPriorityConfig
 
         cfg = dataclasses.replace(self.cfg, stream_priority=StreamPriorityConfig(critical=-2, background=0))
         sc = dataclasses.replace(self.sc, duration_s=1.0, warmup_s=0.0)
@@ -149,8 +149,8 @@ class LiveFakeTest(unittest.TestCase):
         self.assertIsNone(s["quality"]["closed_loop_error"])
 
     def test_closed_loop_config_rules(self):
-        from gpulab.config import validate_scenario
-        from gpulab.errors import ConfigError
+        from adaptive_inference_serving.config import validate_scenario
+        from adaptive_inference_serving.errors import ConfigError
 
         bad = dataclasses.replace(self.sc, traffic=[TrafficConfig("resnet50", "critical", closed_loop=True,
                                                                   deadline_ms=10.0, request_samples=2)])

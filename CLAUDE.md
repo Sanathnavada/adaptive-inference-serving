@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Project guide for `gpulab`, the Adaptive GPU Inference Lab. Read this first, then `docs/design.md` (what and why) and
+Project guide for `adaptive_inference_serving` (repository `adaptive-inference-serving`). Read this first, then `docs/design.md` (what and why) and
 `docs/implementation_plan.md` (phases and acceptance). This file is the short, binding summary: when it conflicts with
 an older doc, fix one of them in the same change. General working rules (communication, commits, permissions) live in
 the user's global `~/.claude/CLAUDE.md` and still apply.
@@ -60,7 +60,7 @@ One host, one CPU-only **controller process** and one **CUDA worker process per 
 - **Ingress is shared:** the benchmark calls the same `InferenceService` directly; HTTP is a thin FastAPI boundary
   over it (single uvicorn worker, loopback only). No separate scheduling semantics for API vs benchmark.
 - **Evidence:** append-only JSONL journal plus immutable manifest per run. Everything reported is recomputable from raw
-  files (`gpulab validate`). Reports never read live state.
+  files (`adaptive-inference-serving validate`). Reports never read live state.
 - **Time:** one monotonic clock, integer nanoseconds everywhere. Public deadlines and reports use milliseconds.
   Never use wall clock for durations. Run-relative `ns` in the ledger and journal.
 
@@ -75,7 +75,7 @@ the same scheduler, queues, workers and trace so comparisons are like with like.
 ## 4. Repository layout and dependency rules
 
 ```text
-src/gpulab/
+src/adaptive_inference_serving/
   types.py config.py clocks.py errors.py   # CPU-only contracts; no torch, no HTTP
   cli.py doctor.py
   runtime/    # workers and backends (stages.py: stage planner for staged execution). torch is imported only in torch_backend.py, fixtures.py and doctor.py
@@ -100,11 +100,11 @@ Keep modules cohesive. Do not split a file under about 1000 lines just for size;
 ## 5. Commands
 
 ```bash
-.venv/bin/gpulab doctor --config configs/local.toml              # environment probe, real forward of all models
-.venv/bin/gpulab run --config configs/local.toml --scenario configs/scenarios/smoke_mixed.toml --policy static_gate --out runs/x
-.venv/bin/gpulab matrix --suite configs/suites/screen_local.toml --out runs/screen
-.venv/bin/gpulab serve --config configs/local.toml --out runs/serve1
-.venv/bin/gpulab validate runs/x ; .venv/bin/gpulab report runs/screen
+.venv/bin/adaptive-inference-serving doctor --config configs/local.toml              # environment probe, real forward of all models
+.venv/bin/adaptive-inference-serving run --config configs/local.toml --scenario configs/scenarios/smoke_mixed.toml --policy static_gate --out runs/x
+.venv/bin/adaptive-inference-serving matrix --suite configs/suites/screen_local.toml --out runs/screen
+.venv/bin/adaptive-inference-serving serve --config configs/local.toml --out runs/serve1
+.venv/bin/adaptive-inference-serving validate runs/x ; .venv/bin/adaptive-inference-serving report runs/screen
 .venv/bin/python -m unittest discover -s tests/unit          # also tests/integration, tests/gpu
 ```
 
@@ -213,11 +213,11 @@ P0 to P2 done and tested. P3 is functionally complete and tested: queues, batchi
 policies, live service, HTTP API and client, suite runner, bounded serve retention, closed-loop background, resident
 input, the contexts runner, the P0.4 reproduction, and P3.7 (contexts serving mode and stream priority option, ADR 002
 and 003) and the P3 leftovers: signal shutdown (partial manifest, exit 130), HTTP runs through the benchmark pipeline
-(`gpulab run --ingress http`), CSV views (`gpulab export`, `report.csv`) and pace calibration (`gpulab calibrate-pace`).
+(`adaptive-inference-serving run --ingress http`), CSV views (`adaptive-inference-serving export`, `report.csv`) and pace calibration (`adaptive-inference-serving calibrate-pace`).
 Pace calibration is implemented and checked on the real GPU with closed-loop background: paced delivered 1.04 of the
 gated rate (0.99 to 1.06), within 5% in 2 of 3 seed blocks, so the strict per-block rule is not yet met (the gated
 rate itself varies about 7% across seeds). P4 is built and unit and integration tested: profile runner and store (66 records, 3 repeats per cell, repeat spread
 1.1% median on a quiet machine), `serving/estimates.py`, the `interference` policy with a background batch quantum,
 `select-mode` and `profile-check`. The held-out GPU comparison ran (40 runs, 5 seeds, `docs/experiments/p4_evaluation.md`): the profile predicts service time well (p50 error 1 to 7%), but the first interference rule misses about 25% of critical deadlines against 8% for a static gate with background batch 4, because it ignores critical queueing. The queue-aware rule (`docs/experiments/p4_evaluation_v2.md`, held-out seeds 13000 to 13004) cut misses to about 8% in streams and 20% in contexts, but a gate with background batch 2 comes within about a point of the critical-only floor (about 4%) at matched background work, so the strict small-cap gate is the P5 baseline and co-run admission an explicit control (ADR 005).
-P5.0 (scenario calibration: the critical stream alone misses under 1% only at light load with an 80 to 120 ms deadline) and P5.1 (window measurements, `controlled_gate`, drift gate and bounded re-runs) are built and tested. P5.2 (the `adaptive` control loop, `docs/experiments/p5_2_control_loop.md`) is built and checked on the real GPU: it made no change where the top cap is safe and protected and restored on the tight scenario. P5.3 ran (held-out seeds 15000+, streams mode, `docs/experiments/p5_3_results.md`, ADR 006): adaptive did not beat the best fixed cap on this device, giving up 9 to 21% of the background work with no fewer misses, so the strict gate with a calibration-chosen cap stays the default and adaptive stays a supported option. P5.4 (staged background batches with a controller hold, ADR 007, and the rate-scheduled `scheduled_gate`, `docs/experiments/p5_4_results.md`) is built, tested and measured on the laptop: on a shifting load staged cap 4 beat the best fixed cap by about 10% more background at no more misses and the scheduled cap came close, on steady and phased loads staging was mixed; both stay options. Worker restart after a crash is built (off by default, `worker_restart_max`) and checked on a real CUDA worker. P6 groundwork (placement planner, device identity check, result archives, rental runbook) is built. P6 ran on a rented host with two RTX 3090 (`docs/experiments/p6_host_profiles.md`, `p6_e4_e5_results.md`): on this hardware the loads that fit the cards rarely cost deadlines, so only a ResNet-50 critical scenario separated the policies, and there the strict gate with a calibration-chosen cap tied the adaptive controller and beat round robin, least work and an ungated background; stream priority (-3) and MPS under contexts mode each cut misses with an ungated background and change nothing under a gate. A controller-process garbage-collection stall that invalidated generator timing was found and fixed in `run_live`, and `gpulab serve` now freezes after startup and sweeps while idle (`serving/gc_guard.py`). All findings are collected in `docs/experiments/results_summary.md`. Open on the host: placement comparison, the interference policy on two real cards (per-card profiles are built and tested on fake workers), Nsight Compute, CUDA graphs; P7 not started, but its one-card session script and plan are ready (`scripts/campaigns/a100_session.py`, `docs/experiments/p7_a100_plan.md`).
+P5.0 (scenario calibration: the critical stream alone misses under 1% only at light load with an 80 to 120 ms deadline) and P5.1 (window measurements, `controlled_gate`, drift gate and bounded re-runs) are built and tested. P5.2 (the `adaptive` control loop, `docs/experiments/p5_2_control_loop.md`) is built and checked on the real GPU: it made no change where the top cap is safe and protected and restored on the tight scenario. P5.3 ran (held-out seeds 15000+, streams mode, `docs/experiments/p5_3_results.md`, ADR 006): adaptive did not beat the best fixed cap on this device, giving up 9 to 21% of the background work with no fewer misses, so the strict gate with a calibration-chosen cap stays the default and adaptive stays a supported option. P5.4 (staged background batches with a controller hold, ADR 007, and the rate-scheduled `scheduled_gate`, `docs/experiments/p5_4_results.md`) is built, tested and measured on the laptop: on a shifting load staged cap 4 beat the best fixed cap by about 10% more background at no more misses and the scheduled cap came close, on steady and phased loads staging was mixed; both stay options. Worker restart after a crash is built (off by default, `worker_restart_max`) and checked on a real CUDA worker. P6 groundwork (placement planner, device identity check, result archives, rental runbook) is built. P6 ran on a rented host with two RTX 3090 (`docs/experiments/p6_host_profiles.md`, `p6_e4_e5_results.md`): on this hardware the loads that fit the cards rarely cost deadlines, so only a ResNet-50 critical scenario separated the policies, and there the strict gate with a calibration-chosen cap tied the adaptive controller and beat round robin, least work and an ungated background; stream priority (-3) and MPS under contexts mode each cut misses with an ungated background and change nothing under a gate. A controller-process garbage-collection stall that invalidated generator timing was found and fixed in `run_live`, and `adaptive-inference-serving serve` now freezes after startup and sweeps while idle (`serving/gc_guard.py`). All findings are collected in `docs/experiments/results_summary.md`. Open on the host: placement comparison, the interference policy on two real cards (per-card profiles are built and tested on fake workers), Nsight Compute, CUDA graphs; P7 not started, but its one-card session script and plan are ready (`scripts/campaigns/a100_session.py`, `docs/experiments/p7_a100_plan.md`).
 Open items: CUDA graph and nsys work (native Linux only).

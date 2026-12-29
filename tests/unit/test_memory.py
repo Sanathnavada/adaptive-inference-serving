@@ -1,6 +1,6 @@
 import unittest
 
-from gpulab.runtime.memory import ModelFootprint, check_residency, reserve_bytes
+from adaptive_inference_serving.runtime.memory import ModelFootprint, check_residency, reserve_bytes
 
 MIB = 1 << 20
 FP = [ModelFootprint("a", 100 * MIB, 200 * MIB, 5 * MIB), ModelFootprint("b", 20 * MIB, 50 * MIB, 5 * MIB),

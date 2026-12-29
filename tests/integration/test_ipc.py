@@ -3,12 +3,12 @@ import time
 import unittest
 from pathlib import Path
 
-from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
-from gpulab.runtime.models import ModelRegistry
-from gpulab.runtime.supervisor import Supervisor
-from gpulab.runtime.transport import COMPLETE, ERROR, EXECUTE, HEARTBEAT, PING, READY, STOP, validate_envelope, envelope, EVENTS
-from gpulab.runtime.worker import WorkerProcessSpec
-from gpulab.types import Batch, InputSpec, Request, SlotKey, TrafficClass
+from adaptive_inference_serving.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.runtime.supervisor import Supervisor
+from adaptive_inference_serving.runtime.transport import COMPLETE, ERROR, EXECUTE, HEARTBEAT, PING, READY, STOP, validate_envelope, envelope, EVENTS
+from adaptive_inference_serving.runtime.worker import WorkerProcessSpec
+from adaptive_inference_serving.types import Batch, InputSpec, Request, SlotKey, TrafficClass
 
 ROOT = Path(__file__).resolve().parents[2]
 REG = ModelRegistry.load(ROOT / "configs/models.toml")

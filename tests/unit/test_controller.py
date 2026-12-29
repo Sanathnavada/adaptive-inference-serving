@@ -1,11 +1,11 @@
 import unittest
 
-from gpulab.config import ControlConfig, validate_control
-from gpulab.errors import ConfigError, ControlError
-from gpulab.serving.batching import BatchLimits
-from gpulab.serving.controller import (MIN_SERVICE_SAMPLES, AdaptiveController, ControlLimits, ControlState, Mode,
+from adaptive_inference_serving.config import ControlConfig, validate_control
+from adaptive_inference_serving.errors import ConfigError, ControlError
+from adaptive_inference_serving.serving.batching import BatchLimits
+from adaptive_inference_serving.serving.controller import (MIN_SERVICE_SAMPLES, AdaptiveController, ControlLimits, ControlState, Mode,
                                        WindowStats, WindowTracker, wilson_bounds)
-from gpulab.serving.policies import NS, OfferedRequest, Outcome
+from adaptive_inference_serving.serving.policies import NS, OfferedRequest, Outcome
 from test_scheduling import MS, Harness
 
 WINDOW = 5 * NS
@@ -605,7 +605,7 @@ class ScheduledGateTest(unittest.TestCase):
         return h, sink, caps
 
     def test_cap_for_rate_table(self):
-        from gpulab.serving.controller import cap_for_rate
+        from adaptive_inference_serving.serving.controller import cap_for_rate
         self.assertEqual([cap_for_rate((22.0,), (8, 2), r) for r in (0.0, 21.9, 22.0, 90.0)], [8, 8, 2, 2])
         self.assertEqual([cap_for_rate((10.0, 30.0), (8, 4, 2), r) for r in (5.0, 10.0, 29.0, 30.0)], [8, 4, 4, 2])
 
@@ -637,6 +637,6 @@ class ScheduledGateTest(unittest.TestCase):
                             ({"rate_bounds_per_s": (22.0,), "rate_caps": (8, 3)}, "rungs")):
             with self.assertRaisesRegex(ConfigError, why, msg=str(kwargs)):
                 validate_control(ControlConfig(**kwargs))
-        from gpulab.serving.policies import PolicyConfig, make_policy
+        from adaptive_inference_serving.serving.policies import PolicyConfig, make_policy
         with self.assertRaisesRegex(ValueError, "rate_caps"):
             make_policy(PolicyConfig("scheduled_gate"))

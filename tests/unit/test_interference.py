@@ -1,11 +1,11 @@
 import unittest
 
-from gpulab.profile.keys import Estimate, Missing
-from gpulab.serving.batching import Proposal
-from gpulab.serving.estimates import (Protected, critical_harm, largest_feasible_size, queue_exposure,
+from adaptive_inference_serving.profile.keys import Estimate, Missing
+from adaptive_inference_serving.serving.batching import Proposal
+from adaptive_inference_serving.serving.estimates import (Protected, critical_harm, largest_feasible_size, queue_exposure,
                                       remaining_finish_ns)
-from gpulab.serving.interference import InterferencePolicy
-from gpulab.serving.policies import Action, DeviceView, Defer, SlotView, Snapshot
+from adaptive_inference_serving.serving.interference import InterferencePolicy
+from adaptive_inference_serving.serving.policies import Action, DeviceView, Defer, SlotView, Snapshot
 
 MS = 1_000_000
 CRIT, BG = "mobilenet_v3_large", "resnet50"

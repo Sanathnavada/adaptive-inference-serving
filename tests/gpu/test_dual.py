@@ -7,12 +7,12 @@ import unittest
 
 from gpu_support import ROOT
 
-from gpulab.errors import WorkerStartError
-from gpulab.runtime.models import ModelRegistry
-from gpulab.runtime.supervisor import Supervisor
-from gpulab.runtime.transport import COMPLETE, ERROR, EXECUTE
-from gpulab.runtime.worker import WorkerProcessSpec
-from gpulab.types import Batch, InputSpec, Request, SlotKey, TrafficClass
+from adaptive_inference_serving.errors import WorkerStartError
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.runtime.supervisor import Supervisor
+from adaptive_inference_serving.runtime.transport import COMPLETE, ERROR, EXECUTE
+from adaptive_inference_serving.runtime.worker import WorkerProcessSpec
+from adaptive_inference_serving.types import Batch, InputSpec, Request, SlotKey, TrafficClass
 
 try:
     import torch

@@ -33,7 +33,7 @@ stages whether to launch the next.
 
 - The rule "workers only execute" now has one exception, the hold flag, which only delays launching and never changes what runs.
 - Staging adds gaps between stages (about 4% on a solo background batch here) and cannot recall work already queued on the GPU.
-- Work in the fake simulation (`gpulab run` without a GPU) does not model staging and refuses it; the live runner with the fake
+- Work in the fake simulation (`adaptive-inference-serving run` without a GPU) does not model staging and refuses it; the live runner with the fake
   backend does model it.
 - Whether the hold lets the gate use a larger cap at the same misses is decided by P5.4 under pre-registered rules, not here.
 

@@ -7,7 +7,7 @@ A result from one device is evidence about that device only, so this session mea
 
 Design (one scenario family, several policies, one card):
 
-1. **Load from a measurement and queueing theory, not a search.** The session profiles the card (`gpulab profile`, critical model at its batch
+1. **Load from a measurement and queueing theory, not a search.** The session profiles the card (`adaptive-inference-serving profile`, critical model at its batch
    size, background model at the cap ladder), reads the solo batch time, sets the deadline to ten solo p95 batch times (rounded up to 5 ms), and
    sets the busy-phase critical rate to the highest one whose predicted critical-only miss rate is 1%. The prediction is the heavy-traffic tail of
    one card serving fixed-size batches one at a time with gamma arrivals of cv 1.5 (real inference traffic is burstier than Poisson, BurstGPT):

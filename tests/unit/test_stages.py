@@ -1,6 +1,6 @@
 import unittest
 
-from gpulab.runtime.stages import plan_stages
+from adaptive_inference_serving.runtime.stages import plan_stages
 
 
 class PlanStagesTest(unittest.TestCase):

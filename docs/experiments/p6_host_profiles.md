@@ -55,7 +55,7 @@ A plateau in one stream's throughput says the card is busy for that stream, not 
 ## Process note
 
 The first large-batch campaign ran with the default 16 MiB request cap, so every request above that size was rejected while the runs still said complete;
-about 37 minutes of both cards were lost. Now `run_live` marks a run that served nothing invalid, `gpulab profile` checks the finished campaign against its
+about 37 minutes of both cards were lost. Now `run_live` marks a run that served nothing invalid, `adaptive-inference-serving profile` checks the finished campaign against its
 plan (`check_campaign`, `--check-only`), and the host guard stops the pipeline on a failed check (`docs/rental_runbook.md`, guards).
 
 ## How full one stream leaves the card (Nsight Systems, one card, 30 back-to-back forwards each)
@@ -74,7 +74,7 @@ at these loads (`p6_e4_design.md`): the cards are not the bottleneck for this tr
 the interaction of two streams is not measured by this probe. Nsight Compute could not run: its 2025.3 build reports "Cuda driver is not compatible" on driver 575.51, so per-kernel occupancy
 needs an older Nsight Compute or a newer driver.
 
-## Mode ranking from the profile (`gpulab select-mode`, card 0 scale store)
+## Mode ranking from the profile (`adaptive-inference-serving select-mode`, card 0 scale store)
 
 For a ResNet-50 critical stream (16 samples, 80 ms deadline) with a MobileNetV3 background (32 samples), all three modes meet the deadline with a large margin (critical p95 23 to 29 ms against a 78 ms
 budget). They differ in background throughput: serial 4132 samples per second, streams 2569, contexts 2125. So on this device and pair the profile ranks the modes the opposite way to the laptop's streams-versus-

@@ -9,10 +9,10 @@ import statistics
 import time
 from pathlib import Path
 
-from gpulab.runtime.models import ModelRegistry
-from gpulab.runtime.stages import StagingSpec
-from gpulab.runtime.torch_backend import TorchBackend
-from gpulab.types import Batch, InputSpec, Request, SlotKey, TrafficClass
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.runtime.stages import StagingSpec
+from adaptive_inference_serving.runtime.torch_backend import TorchBackend
+from adaptive_inference_serving.types import Batch, InputSpec, Request, SlotKey, TrafficClass
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = time.monotonic_ns

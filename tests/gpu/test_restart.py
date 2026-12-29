@@ -7,11 +7,11 @@ from pathlib import Path
 from gpu_support import HAVE_CUDA, ROOT, requires_cuda
 
 if HAVE_CUDA:
-    from gpulab.config import load_run_config
-    from gpulab.runtime.models import ModelRegistry
-    from gpulab.serving.policies import PolicyConfig
-    from gpulab.serving.service import InferenceService
-    from gpulab.types import InputSpec, Request, TrafficClass
+    from adaptive_inference_serving.config import load_run_config
+    from adaptive_inference_serving.runtime.models import ModelRegistry
+    from adaptive_inference_serving.serving.policies import PolicyConfig
+    from adaptive_inference_serving.serving.service import InferenceService
+    from adaptive_inference_serving.types import InputSpec, Request, TrafficClass
 
 
 @requires_cuda

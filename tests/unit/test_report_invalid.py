@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.bench.report import suite_report
+from adaptive_inference_serving.bench.report import suite_report
 
 
 def _write_run(root: Path, name: str, status: str, p50: float | None) -> dict:

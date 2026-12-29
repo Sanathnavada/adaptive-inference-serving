@@ -37,13 +37,13 @@ def main() -> int:
 
     import uvicorn
 
-    from gpulab.bench.run import request_from_arrival
-    from gpulab.bench.trace import Arrival
-    from gpulab.config import load_run_config
-    from gpulab.runtime.models import ModelRegistry
-    from gpulab.serving.api import create_app
-    from gpulab.serving.policies import PolicyConfig
-    from gpulab.serving.service import InferenceService
+    from adaptive_inference_serving.bench.run import request_from_arrival
+    from adaptive_inference_serving.bench.trace import Arrival
+    from adaptive_inference_serving.config import load_run_config
+    from adaptive_inference_serving.runtime.models import ModelRegistry
+    from adaptive_inference_serving.serving.api import create_app
+    from adaptive_inference_serving.serving.policies import PolicyConfig
+    from adaptive_inference_serving.serving.service import InferenceService
 
     cfg = load_run_config(a.config)
     reg = ModelRegistry.load(cfg.model_registry)

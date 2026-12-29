@@ -1,4 +1,4 @@
-# Adaptive GPU Inference Lab — System Design
+# Adaptive Inference Serving: System Design
 
 **Version:** 1.0 · 24 December 2026 · Design baseline for implementation  
 **Companion:** `implementation_plan.md`  
@@ -160,7 +160,7 @@ Optional `intended_lag_ms` (default 0) is how long before the send the client me
 
 ### 5.2 CLI and artifacts
 
-`gpulab doctor --config ...`, `gpulab serve --config ...`, `gpulab profile --config ... --out ...`, `gpulab run --scenario ... --policy ... --out ...`, `gpulab matrix --suite ... --out ...`, `gpulab report RUN_DIR`, `gpulab validate RUN_DIR`. CLI exit nonzero for infrastructure/schema/test failures; policy misses/negative result are valid runs. Use TOML (Python 3.12 `tomllib`) and JSON; no YAML dependency. Write resolved configuration, never overwrite previous run.
+`adaptive-inference-serving doctor --config ...`, `adaptive-inference-serving serve --config ...`, `adaptive-inference-serving profile --config ... --out ...`, `adaptive-inference-serving run --scenario ... --policy ... --out ...`, `adaptive-inference-serving matrix --suite ... --out ...`, `adaptive-inference-serving report RUN_DIR`, `adaptive-inference-serving validate RUN_DIR`. CLI exit nonzero for infrastructure/schema/test failures; policy misses/negative result are valid runs. Use TOML (Python 3.12 `tomllib`) and JSON; no YAML dependency. Write resolved configuration, never overwrite previous run.
 
 ## 6. Benchmark and profile design
 

@@ -5,14 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.bench.run import run_fake
-from gpulab.cli import main
-from gpulab.config import ControlConfig, ScenarioConfig, TrafficConfig, load_run_config, load_scenario
-from gpulab.errors import ConfigError
-from gpulab.observe.validate import validate_run
-from gpulab.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
-from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.policies import PolicyConfig
+from adaptive_inference_serving.bench.run import run_fake
+from adaptive_inference_serving.cli import main
+from adaptive_inference_serving.config import ControlConfig, ScenarioConfig, TrafficConfig, load_run_config, load_scenario
+from adaptive_inference_serving.errors import ConfigError
+from adaptive_inference_serving.observe.validate import validate_run
+from adaptive_inference_serving.runtime.fake_worker import FakeModelCost, FakeWorkerSpec
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.serving.policies import PolicyConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 

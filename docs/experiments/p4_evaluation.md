@@ -30,7 +30,7 @@ Findings:
    mode it is also worse than the untuned gate with batch 8 (25.2% against 20.8%), though with 3% more background work.
    Against uncontrolled and the gate with batch 8 in streams mode it is better (24.5% against 91% and 40%). This is
    a negative result for the first version of the rule, not for profiles.
-2. **The profile predicts batch service time well.** On the uncontrolled runs, `gpulab profile-check` finds a p50 error of
+2. **The profile predicts batch service time well.** On the uncontrolled runs, `adaptive-inference-serving profile-check` finds a p50 error of
    1.0% (streams) and 6 to 7% (contexts) for the pair conditions, p95 coverage of 91 to 97% against a 95% target, and 100%
    of batches covered. Ignoring the partner would be off by 126 to 231%. Prediction accuracy is not the problem.
 3. **Misses come from critical requests that queue, not from slowed batches.** Every critical request that waited more

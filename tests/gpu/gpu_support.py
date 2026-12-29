@@ -19,7 +19,7 @@ TOL = {"fp32": dict(rtol=1e-4, atol=1e-5), "fp16": dict(rtol=1e-2, atol=1e-2)}
 
 def make_batch(registry, model_id, samples_per_request, seeds, batch_no, slot, dispatch_ns=0, traffic_class="critical"):
     """One batch of len(seeds) fixture requests with `samples_per_request` samples each."""
-    from gpulab.types import Batch, InputSpec, Request, TrafficClass
+    from adaptive_inference_serving.types import Batch, InputSpec, Request, TrafficClass
 
     spec = registry.get_spec(model_id)
     reqs, slices, off = [], [], 0

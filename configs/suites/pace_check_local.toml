@@ -1,5 +1,5 @@
 # Verifies the paced control against the gated reference on the screening seeds. The rate comes from
-# `gpulab calibrate-pace` on disjoint seeds (calibration.json in the archived calibration run).
+# `adaptive-inference-serving calibrate-pace` on disjoint seeds (calibration.json in the archived calibration run).
 name = "pace_check_local"
 config = "configs/local.toml"
 scenarios = ["configs/scenarios/smoke_mixed.toml"]

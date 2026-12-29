@@ -1,7 +1,7 @@
 import unittest
 
-from gpulab.profile.evaluate import evaluate_predictions
-from gpulab.profile.keys import BatchObservation, Estimate, Missing
+from adaptive_inference_serving.profile.evaluate import evaluate_predictions
+from adaptive_inference_serving.profile.keys import BatchObservation, Estimate, Missing
 
 MS = 1_000_000
 

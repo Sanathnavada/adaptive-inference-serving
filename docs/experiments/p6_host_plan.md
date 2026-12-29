@@ -11,7 +11,7 @@ Only possible here, in priority order (stop when credit runs low; credit about 4
    pair slows down little, streams or MPS can co-run; if batches still fill the card, add larger batch sizes to find where it fills.
 2. **Two-GPU routing (E4) and restricted placement (E5).** Needs two real devices. One timed run at a time.
 3. **Clock, power and throttle record.** 1 Hz telemetry per run plus the host sampler (below); a run the drift gate flags is re-run.
-4. **Stream priority and the contexts-versus-streams ranking** from `gpulab select-mode` on this device, nothing carried over.
+4. **Stream priority and the contexts-versus-streams ranking** from `adaptive-inference-serving select-mode` on this device, nothing carried over.
 5. **GPU-to-GPU copy check (ADR 004):** topology plus a stage-boundary activation copy time, raw timings stored.
 6. **Nsight Systems and Compute** (installed): one representative capture per mode, separate from timing runs. Counter access is
    unproven (`RmProfilingAdminOnly=1`, run as root).
@@ -28,7 +28,7 @@ background, which these cards finish in a few milliseconds while holding about 4
 supported batches (64, 128 and 64), `configs/host_{serial,streams,contexts}.toml` and `configs/dual_large*.toml` use critical batches up to 16 and
 background up to 32, `configs/profiles/host_scale.toml` profiles the larger sizes, and `configs/scenarios/p6_floor_r*.toml` calibrate the
 request rates. The laptop-recipe profile still runs first as the like-for-like baseline. Large batches must pass the batched-versus-reference
-check (`GPULAB_TEST_REGISTRY=configs/models_large.toml`, `tests/gpu/test_backend.py`) before any timing is trusted.
+check (`ADAPTIVE_INFERENCE_SERVING_TEST_REGISTRY=configs/models_large.toml`, `tests/gpu/test_backend.py`) before any timing is trusted.
 
 Known limits: the profile campaigns ran on both cards at the same time, so a solo re-run of a sample checks for cross-card
 interference; torch build differs from the laptop; counter access and MPS are untested.

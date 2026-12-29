@@ -3,11 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.errors import JournalError, LedgerError
-from gpulab.observe.derive import derive_run, load_events
-from gpulab.observe.journal import Journal
-from gpulab.serving.ledger import Ledger
-from gpulab.types import InputSpec, ModelKey, Request, Result, SlotKey, TrafficClass
+from adaptive_inference_serving.errors import JournalError, LedgerError
+from adaptive_inference_serving.observe.derive import derive_run, load_events
+from adaptive_inference_serving.observe.journal import Journal
+from adaptive_inference_serving.serving.ledger import Ledger
+from adaptive_inference_serving.types import InputSpec, ModelKey, Request, Result, SlotKey, TrafficClass
 
 MK = ModelKey("m", "v1", "fp32", "torch_eager")
 SLOT = SlotKey("gpu0", 1, 0)
@@ -157,7 +157,7 @@ if __name__ == "__main__":
 
 class RetentionTest(unittest.TestCase):
     def test_serve_mode_releases_finished_rows_but_keeps_counts_and_allows_id_reuse(self):
-        from gpulab.serving.ledger import Ledger
+        from adaptive_inference_serving.serving.ledger import Ledger
 
         L = Ledger(retain_terminal=False)
         slot = SlotKey("gpu", 1, 0)
@@ -172,7 +172,7 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual(L.counts()["offered"], 0)
 
     def test_release_keeps_unfinished_rows(self):
-        from gpulab.serving.ledger import Ledger
+        from adaptive_inference_serving.serving.ledger import Ledger
 
         L = Ledger(retain_terminal=False)
         L.offer(dataclasses.replace(req(0), request_id="a"), 0)
@@ -181,7 +181,7 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual(L.retained, 1)
 
     def test_counts_match_row_states_when_everything_is_retained(self):
-        from gpulab.serving.ledger import Ledger
+        from adaptive_inference_serving.serving.ledger import Ledger
 
         L = Ledger()
         for i in range(4):
@@ -200,8 +200,8 @@ class JournalRotationTest(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from gpulab.observe.derive import load_events
-        from gpulab.observe.journal import Journal
+        from adaptive_inference_serving.observe.derive import load_events
+        from adaptive_inference_serving.observe.journal import Journal
 
         d = Path(tempfile.mkdtemp())
         j = Journal(d / "events.jsonl", "r", segment_bytes=2000)
@@ -217,7 +217,7 @@ class JournalRotationTest(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from gpulab.observe.journal import Journal
+        from adaptive_inference_serving.observe.journal import Journal
 
         d = Path(tempfile.mkdtemp())
         j = Journal(d / "events.jsonl", "r", segment_bytes=1000, max_segments=2)

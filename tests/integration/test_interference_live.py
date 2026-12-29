@@ -5,14 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.bench.live import run_live
-from gpulab.config import ScenarioConfig, TrafficConfig, load_run_config
-from gpulab.observe.derive import load_events
-from gpulab.observe.validate import validate_run
-from gpulab.profile.runner import build_profile_store, run_profile_campaign
-from gpulab.profile.store import ProfileStore, write_store
-from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.policies import PolicyConfig
+from adaptive_inference_serving.bench.live import run_live
+from adaptive_inference_serving.config import ScenarioConfig, TrafficConfig, load_run_config
+from adaptive_inference_serving.observe.derive import load_events
+from adaptive_inference_serving.observe.validate import validate_run
+from adaptive_inference_serving.profile.runner import build_profile_store, run_profile_campaign
+from adaptive_inference_serving.profile.store import ProfileStore, write_store
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.serving.policies import PolicyConfig
 from test_profile import small_config
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,7 +138,7 @@ class InterferenceLiveTest(unittest.TestCase):
         self.assertIn("cannot read profile store", manifest["quality"]["profile_state"])
 
     def test_policy_needs_its_configuration(self):
-        from gpulab.serving.policies import make_policy
+        from adaptive_inference_serving.serving.policies import make_policy
         with self.assertRaisesRegex(ValueError, "critical_model_id"):
             make_policy(PolicyConfig("interference", profile_path="x"))
         with self.assertRaisesRegex(ValueError, "profile_path"):

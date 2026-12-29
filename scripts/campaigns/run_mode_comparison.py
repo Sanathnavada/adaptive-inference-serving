@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CLI = str(ROOT / ".venv/bin/gpulab")
+CLI = str(ROOT / ".venv/bin/adaptive-inference-serving")
 SC_MIX, SC_CRIT = "configs/scenarios/historical_closed_15.toml", "configs/scenarios/historical_critical_only.toml"
 STREAMS, PRIORITY, CONTEXTS = "configs/local_resident.toml", "configs/local_resident_priority.toml", "configs/local_contexts.toml"
 # name -> (config, scenario, policy)

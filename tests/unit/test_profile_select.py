@@ -1,9 +1,9 @@
 import unittest
 
-from gpulab.profile.keys import DeviceFingerprint, Missing, ProfileKey, ProfileRecord
-from gpulab.profile.select import Workload, rank_modes, score_mode
-from gpulab.profile.store import ProfileStore
-from gpulab.serving.estimates import Protected, largest_feasible_size
+from adaptive_inference_serving.profile.keys import DeviceFingerprint, Missing, ProfileKey, ProfileRecord
+from adaptive_inference_serving.profile.select import Workload, rank_modes, score_mode
+from adaptive_inference_serving.profile.store import ProfileStore
+from adaptive_inference_serving.serving.estimates import Protected, largest_feasible_size
 
 MS = 1_000_000
 FP = DeviceFingerprint("gpu", "u", "7.5", "1", "t")

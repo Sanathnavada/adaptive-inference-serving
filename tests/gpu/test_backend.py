@@ -8,14 +8,14 @@ from gpu_support import ROOT, TOL, HAVE_CUDA, decode, make_batch, requires_cuda
 if HAVE_CUDA:
     import torch
 
-    from gpulab.runtime.fixtures import FixtureProvider
-    from gpulab.runtime.models import ModelRegistry
-    from gpulab.runtime.torch_backend import TorchBackend, build_module, weight_hash
-    from gpulab.types import SlotKey
+    from adaptive_inference_serving.runtime.fixtures import FixtureProvider
+    from adaptive_inference_serving.runtime.models import ModelRegistry
+    from adaptive_inference_serving.runtime.torch_backend import TorchBackend, build_module, weight_hash
+    from adaptive_inference_serving.types import SlotKey
 
 MODELS = ("resnet50", "mobilenet_v3_large", "encoder6")
 SIZES = [1, 2, 4, 8]
-REGISTRY = os.environ.get("GPULAB_TEST_REGISTRY", "configs/models.toml")  # configs/models_large.toml checks the large-host batch sizes
+REGISTRY = os.environ.get("ADAPTIVE_INFERENCE_SERVING_TEST_REGISTRY", "configs/models.toml")  # configs/models_large.toml checks the large-host batch sizes
 
 
 @requires_cuda
@@ -197,7 +197,7 @@ class BackendTest(unittest.TestCase):
         self.assertTrue(torch.equal(before, after))
 
     def test_footprints_measured_and_residency_plan_fits_this_gpu(self):
-        from gpulab.runtime.memory import check_residency
+        from adaptive_inference_serving.runtime.memory import check_residency
 
         fps = [self.be.measure_footprint(self.reg.key_for(m), SIZES) for m in MODELS]
         for f in fps:

@@ -6,10 +6,10 @@ from gpu_support import ROOT, HAVE_CUDA, decode, make_batch, requires_cuda
 if HAVE_CUDA:
     import torch
 
-    from gpulab.runtime.fixtures import hash_seed
-    from gpulab.runtime.models import ModelRegistry
-    from gpulab.runtime.torch_backend import TorchBackend
-    from gpulab.types import SlotKey
+    from adaptive_inference_serving.runtime.fixtures import hash_seed
+    from adaptive_inference_serving.runtime.models import ModelRegistry
+    from adaptive_inference_serving.runtime.torch_backend import TorchBackend
+    from adaptive_inference_serving.types import SlotKey
 
 
 @requires_cuda

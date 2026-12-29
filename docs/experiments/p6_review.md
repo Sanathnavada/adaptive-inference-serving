@@ -1,6 +1,6 @@
 # P6 review: what the two-GPU work does and does not show (blind-spot pass after the 3090 campaign)
 
-Re-read: `p6_host_plan.md`, `p6_host_profiles.md`, `p6_e4_design.md`, `p6_e4_e5_results.md`, the implementation plan P6 section, and the finished runs (55 sampled runs re-validated on the laptop with `gpulab validate`, all pass).
+Re-read: `p6_host_plan.md`, `p6_host_profiles.md`, `p6_e4_design.md`, `p6_e4_e5_results.md`, the implementation plan P6 section, and the finished runs (55 sampled runs re-validated on the laptop with `adaptive-inference-serving validate`, all pass).
 
 ## Assumptions
 

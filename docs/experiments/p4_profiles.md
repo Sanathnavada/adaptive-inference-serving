@@ -1,7 +1,7 @@
 # Local interference profiles (GTX 1650, WSL2)
 
 Question: how much does a model slow down when another model's batch runs at the same time, in each execution mode, and
-is that measurable well enough to drive admission? Method: `gpulab profile --profile configs/profiles/local.toml`,
+is that measurable well enough to drive admission? Method: `adaptive-inference-serving profile --profile configs/profiles/local.toml`,
 3 models with 2 batch sizes each (ResNet-50 4 and 8, MobileNetV3 8 and 16, encoder 4 and 8), resident input, one run per
 (mode, size combination), 8 s window after 2 s warmup, 3 repeats, seeds 9000+. Background streams are closed loop so
 both models are always busy. A batch counts as co-run when another batch overlapped at least half of its service
@@ -39,5 +39,5 @@ Findings:
    so the solo p95 is a usable base for deadlines.
 5. **Mode ranking is workload dependent.** For MobileNet x16 critical at 50 ms against ResNet x8 background, only
    `contexts` keeps the co-run p95 (47.6 ms with overhead) under the 48 ms budget; against ResNet x4 all three modes
-   do. This is the input to `gpulab select-mode`. One GPU, one driver and WSL2: native Linux and larger GPUs repeat it in
+   do. This is the input to `adaptive-inference-serving select-mode`. One GPU, one driver and WSL2: native Linux and larger GPUs repeat it in
    P6.

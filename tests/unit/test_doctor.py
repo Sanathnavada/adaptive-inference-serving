@@ -1,6 +1,6 @@
 import unittest
 
-from gpulab.doctor import SUPPORTED, UNKNOWN, UNSUPPORTED, probe_feature
+from adaptive_inference_serving.doctor import SUPPORTED, UNKNOWN, UNSUPPORTED, probe_feature
 
 
 class ProbeFeatureTest(unittest.TestCase):

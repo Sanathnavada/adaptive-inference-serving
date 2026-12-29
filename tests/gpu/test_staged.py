@@ -6,11 +6,11 @@ from gpu_support import ROOT, TOL, HAVE_CUDA, decode, make_batch, requires_cuda
 if HAVE_CUDA:
     import torch
 
-    from gpulab.runtime.fixtures import FixtureProvider
-    from gpulab.runtime.models import ModelRegistry
-    from gpulab.runtime.stages import StagingSpec
-    from gpulab.runtime.torch_backend import TorchBackend
-    from gpulab.types import SlotKey
+    from adaptive_inference_serving.runtime.fixtures import FixtureProvider
+    from adaptive_inference_serving.runtime.models import ModelRegistry
+    from adaptive_inference_serving.runtime.stages import StagingSpec
+    from adaptive_inference_serving.runtime.torch_backend import TorchBackend
+    from adaptive_inference_serving.types import SlotKey
 
 MODELS = ("resnet50", "mobilenet_v3_large", "encoder6")
 SIZES = [1, 4]

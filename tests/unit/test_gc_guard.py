@@ -1,7 +1,7 @@
 import gc
 import unittest
 
-from gpulab.serving.gc_guard import NO_FULL_COLLECTION, GcGuard
+from adaptive_inference_serving.serving.gc_guard import NO_FULL_COLLECTION, GcGuard
 
 
 class GcGuardTest(unittest.TestCase):

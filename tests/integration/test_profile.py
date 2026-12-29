@@ -5,11 +5,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpulab.config import ProfileConfig, ProfileModeEntry, ProfileModelEntry
-from gpulab.errors import ProfileError
-from gpulab.profile.keys import DeviceFingerprint, Estimate, Missing
-from gpulab.profile.runner import build_profile_store, check_campaign, plan_profile_runs, run_profile_campaign
-from gpulab.profile.store import ProfileStore, write_store
+from adaptive_inference_serving.config import ProfileConfig, ProfileModeEntry, ProfileModelEntry
+from adaptive_inference_serving.errors import ProfileError
+from adaptive_inference_serving.profile.keys import DeviceFingerprint, Estimate, Missing
+from adaptive_inference_serving.profile.runner import build_profile_store, check_campaign, plan_profile_runs, run_profile_campaign
+from adaptive_inference_serving.profile.store import ProfileStore, write_store
 
 ROOT = Path(__file__).resolve().parents[2]
 ONE_DEVICE = """

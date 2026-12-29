@@ -29,7 +29,7 @@ Critical miss percent is the share of deadline-bearing critical requests that fi
 - **Why prediction did not help.** The profile was accurate. The misses came from queueing, not from a wrong service-time estimate.
 - **Where the other pieces should still win (hypotheses, untested).** Co-running on a card with spare compute for a critical stream whose batches are short against its deadline; a controller on traffic whose best cap changes by more
   than one rung inside a run (tested on the laptop in P5.4: a feedforward cap and the staged hold gained a little, the feedback controller did not). The 3090 scenarios here never made the busy phase hard enough to test either, and most of them never missed a deadline at all.
-- **Modes are device facts, not winners.** `serial`, `streams` and `contexts` swap places between the laptop and the 3090s, which is why they stay configurable and `gpulab select-mode` ranks them from a measured profile.
+- **Modes are device facts, not winners.** `serial`, `streams` and `contexts` swap places between the laptop and the 3090s, which is why they stay configurable and `adaptive-inference-serving select-mode` ranks them from a measured profile.
 
 ## Limits that apply to every row
 

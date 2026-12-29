@@ -2,14 +2,14 @@ import dataclasses
 import unittest
 from pathlib import Path
 
-from gpulab.config import BatchClassConfig, BatchingConfig, ControlConfig, StagingConfig, load_run_config
-from gpulab.runtime.models import ModelRegistry
-from gpulab.serving.batching import BatchLimits, Wait, plan_batch
-from gpulab.serving.ledger import Ledger
-from gpulab.serving.policies import PolicyConfig, SoloCosts, make_policy
-from gpulab.serving.queueing import Queued, QueueSet
-from gpulab.serving.scheduler import Scheduler
-from gpulab.types import Completion, InputSpec, Request, Result, SlotKey, TrafficClass
+from adaptive_inference_serving.config import BatchClassConfig, BatchingConfig, ControlConfig, StagingConfig, load_run_config
+from adaptive_inference_serving.runtime.models import ModelRegistry
+from adaptive_inference_serving.serving.batching import BatchLimits, Wait, plan_batch
+from adaptive_inference_serving.serving.ledger import Ledger
+from adaptive_inference_serving.serving.policies import PolicyConfig, SoloCosts, make_policy
+from adaptive_inference_serving.serving.queueing import Queued, QueueSet
+from adaptive_inference_serving.serving.scheduler import Scheduler
+from adaptive_inference_serving.types import Completion, InputSpec, Request, Result, SlotKey, TrafficClass
 
 ROOT = Path(__file__).resolve().parents[2]
 REG = ModelRegistry.load(ROOT / "configs/models.toml")

@@ -1,10 +1,10 @@
 import dataclasses
 import unittest
 
-from gpulab.errors import PlacementError
-from gpulab.profile.keys import Estimate, Missing
-from gpulab.runtime.memory import ModelFootprint
-from gpulab.serving.placement import (DeviceCapacity, ModelForecast, PlacementLimits, PlacementPlanner)
+from adaptive_inference_serving.errors import PlacementError
+from adaptive_inference_serving.profile.keys import Estimate, Missing
+from adaptive_inference_serving.runtime.memory import ModelFootprint
+from adaptive_inference_serving.serving.placement import (DeviceCapacity, ModelForecast, PlacementLimits, PlacementPlanner)
 
 MIB = 1 << 20
 MS = 1_000_000
