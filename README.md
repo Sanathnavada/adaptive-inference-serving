@@ -1,5 +1,9 @@
 # Adaptive Inference Serving
 
+[Read the case study](https://sanathnavada.github.io/adaptive-inference-serving/).
+
+The case-study website lives in `site/index.html`. Changes to `site/` on `main` are published automatically by the GitHub Pages workflow.
+
 A single-host system that serves several real models on one or more NVIDIA GPUs and measures whether interference profiles and an SLO
 controller beat simpler scheduling policies. An honest negative result is a valid outcome, and so far it is the outcome: see Results.
 
